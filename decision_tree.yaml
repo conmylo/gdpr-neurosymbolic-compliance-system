@@ -1,0 +1,654 @@
+﻿# GDPR Compliance Decision Tree rebuilt from decTreeThesis.drawio
+# Nodes and exact answer labels match the draw.io decision tree.
+E1:
+  question: "E1: Τα δεδομένα αφορούν φυσικό πρόσωπο; (Νομικά πρόσωπα, οργανισμοί και στατιστικά συγκεντρωτικά στοιχεία εξαιρούνται)"
+  node_group: scope
+  rag_trigger: false
+  articles: ["GDPR Art.4(1)", "GDPR Art.2(1)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E1a
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED
+        reason: "Εκτός πεδίου GDPR — δεν αφορά φυσικό πρόσωπο."
+        articles: ["GDPR Art.2(1)"]
+
+E1a:
+  question: "E1α: Τα δεδομένα έχουν υποστεί πλήρη και μη αναστρέψιμη ανωνυμοποίηση;"
+  node_group: scope
+  rag_trigger: true
+  rag_query: "GDPR full anonymization Recital 26 pseudonymization not sufficient"
+  articles: ["GDPR Recital 26", "GDPR Art.4(5)"]
+  options:
+    - label: "Ναι — πλήρης ανωνυμοποίηση"
+      value: yes
+      next:
+        result: ALLOWED
+        reason: "Ανωνυμοποιημένα δεδομένα — εκτός πεδίου GDPR."
+        articles: ["GDPR Recital 26"]
+    - label: "Όχι / Ψευδωνυμοποίηση μόνο"
+      value: no
+      next: E2
+
+E2:
+  question: "E2: Το υποκείμενο είναι ανήλικος; (Κάτω των 15 ετών βάσει ν.4624/2019 Art. 8 — η Ελλάδα κατέβηκε από το όριο των 16 του GDPR Art. 8)"
+  node_group: scope
+  rag_trigger: true
+  rag_query: "child age consent GDPR Art.8 Greek law 4624"
+  articles: ["GDPR Art.8", "ν.4624/2019 Άρθρο 21"]
+  options:
+    - label: "Ναι (ανήλικος <15)"
+      value: yes
+      next: E2a
+    - label: "Όχι (ενήλικος ≥15)"
+      value: no
+      next: E3
+
+E2a:
+  question: "E2α: Υπάρχει έγκυρη γονική συναίνεση για την επεξεργασία;"
+  node_group: scope
+  rag_trigger: true
+  rag_query: "parental consent child data processing GDPR Art.8"
+  articles: ["GDPR Art.8", "ν.4624/2019 Άρθρο 21"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E3
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Απαιτείται επαληθεύσιμη γονική συναίνεση για ανήλικους κάτω των 15 ετών."
+        articles: ["GDPR Art.8", "ν.4624/2019 Άρθρο 21"]
+
+E3:
+  question: "E3: Τα δεδομένα ανήκουν σε ειδικές κατηγορίες (Art. 9 GDPR — υγεία, βιομετρικά, φυλή, θρησκεία, γενετικά, σεξουαλική ζωή, πολιτικές απόψεις, συνδικαλισμός) ή ποινικές καταδίκες (Art. 10 GDPR);"
+  node_group: special_categories
+  rag_trigger: false
+  articles: ["GDPR Art.9(1)", "GDPR Art.10"]
+  options:
+    - label: "Ναι"
+      value: yes
+      sets:
+        is_sensitive: yes
+      next: E4
+    - label: "Όχι"
+      value: no
+      sets:
+        is_sensitive: no
+      next: E4
+
+E4:
+  question: "E4: Αρχή Νομιμότητας & Αντικειμενικότητας (Art. 5(1)(a) GDPR). Η επεξεργασία είναι νόμιμη και δεν βλάπτει αδικαιολόγητα τα συμφέροντα του υποκειμένου;"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "lawfulness fairness GDPR Art.5(1)(a)"
+  articles: ["GDPR Art.5(1)(a)", "GDPR Art.6"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E5
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Παραβίαση αρχής νομιμότητας — η επεξεργασία απαγορεύεται."
+        articles: ["GDPR Art.5(1)(a)"]
+
+E5:
+  question: "E5: Αρχή Διαφάνειας (Art. 5(1)(a) GDPR). Το υποκείμενο έχει ενημερωθεί για σκοπό, νομική βάση, υπεύθυνο επεξεργασίας και δικαιώματα (Art. 13-14 GDPR);"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "transparency information obligation privacy notice GDPR Art.13 Art.14"
+  articles: ["GDPR Art.5(1)(a)", "GDPR Art.13", "GDPR Art.14"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E6
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Πλήρης απουσία ενημέρωσης — παραβίαση αρχής διαφάνειας."
+        articles: ["GDPR Art.5(1)(a)", "GDPR Art.13", "GDPR Art.14"]
+    - label: "Μερικώς"
+      value: partial
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται συμπλήρωση ενημέρωσης — εφαρμόστε Art. 13-14 GDPR."
+        articles: ["GDPR Art.5(1)(a)", "GDPR Art.13", "GDPR Art.14"]
+
+E6:
+  question: "E6: Αρχή Περιορισμού Σκοπού (Art. 5(1)(b) GDPR). Ο σκοπός επεξεργασίας είναι συμβατός με τον αρχικό σκοπό συλλογής; (Κριτήρια Art. 6(4) GDPR)"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "purpose limitation compatibility GDPR Art.5(1)(b) Art.6(4)"
+  articles: ["GDPR Art.5(1)(b)", "GDPR Art.6(4)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E7
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Παραβίαση περιορισμού σκοπού — η επεξεργασία δεν είναι συμβατή με τον αρχικό σκοπό."
+        articles: ["GDPR Art.5(1)(b)", "GDPR Art.6(4)"]
+
+E7:
+  question: "E7: Αρχή Ελαχιστοποίησης (Art. 5(1)(c) GDPR). Τα δεδομένα είναι κατάλληλα, συναφή και περιορισμένα στο αναγκαίο για τον σκοπό;"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "data minimisation GDPR Art.5(1)(c)"
+  articles: ["GDPR Art.5(1)(c)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E8
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται περιορισμός συλλογής — εφαρμόστε την αρχή ελαχιστοποίησης."
+        articles: ["GDPR Art.5(1)(c)"]
+
+E8:
+  question: "E8: Αρχή Ακρίβειας (Art. 5(1)(d) GDPR). Τα δεδομένα είναι ακριβή και ενημερωμένα; Υπάρχει διαδικασία διόρθωσης/διαγραφής ανακριβών δεδομένων;"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "accuracy GDPR Art.5(1)(d) correction deletion inaccurate data"
+  articles: ["GDPR Art.5(1)(d)", "GDPR Art.16"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E9
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται διαδικασία διόρθωσης — παραβίαση της αρχής ακρίβειας."
+        articles: ["GDPR Art.5(1)(d)", "GDPR Art.16"]
+
+E9:
+  question: "E9: Αρχή Περιορισμού Αποθήκευσης (Art. 5(1)(e) GDPR). Υπάρχει καθορισμένη περίοδος διατήρησης και διαδικασία διαγραφής/ανωνυμοποίησης;"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "storage limitation retention GDPR Art.5(1)(e) data deletion anonymization"
+  articles: ["GDPR Art.5(1)(e)", "GDPR Art.17"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E10
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται πολιτική retention — παραβίαση της αρχής περιορισμού αποθήκευσης."
+        articles: ["GDPR Art.5(1)(e)", "GDPR Art.17"]
+
+E10:
+  question: "E10: Αρχή Ακεραιότητας & Εμπιστευτικότητας (Art. 5(1)(f) GDPR). Εφαρμόζονται κατάλληλα τεχνικά και οργανωτικά μέτρα ασφάλειας;"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "security measures GDPR Art.5(1)(f) Art.32 encryption pseudonymization access control"
+  articles: ["GDPR Art.5(1)(f)", "GDPR Art.32"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E11
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Απουσία κατάλληλων μέτρων ασφάλειας — παραβίαση Άρθρου 32 ΓΚΠΔ."
+        articles: ["GDPR Art.5(1)(f)", "GDPR Art.32"]
+    - label: "Μερικώς"
+      value: partial
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Μερικά μέτρα — απαιτείται ενίσχυση της ασφάλειας."
+        articles: ["GDPR Art.32"]
+
+E11:
+  question: "E11: Αρχή Λογοδοσίας (Art. 5(2) GDPR). Ο υπεύθυνος επεξεργασίας μπορεί να αποδείξει συμμόρφωση με όλες τις αρχές;"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "accountability GDPR Art.5(2) documentation policies training"
+  articles: ["GDPR Art.5(2)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E12
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται τεκμηρίωση συμμόρφωσης — παραβίαση αρχής λογοδοσίας."
+        articles: ["GDPR Art.5(2)"]
+
+E12:
+  question: "E12: Η νομική βάση επεξεργασίας είναι η συγκατάθεση (Art. 6(1)(a) GDPR);"
+  node_group: legal_basis
+  rag_trigger: false
+  articles: ["GDPR Art.6(1)(a)"]
+  options:
+    - label: "Ναι (συγκατάθεση)"
+      value: yes
+      next: E13
+    - label: "Όχι — άλλη νομική βάση"
+      value: no
+      next: E18
+
+E13:
+  question: "E13: Ελεύθερη συγκατάθεση (Art. 7 GDPR). Δόθηκε χωρίς εξαναγκασμό, πίεση ή αρνητικές συνέπειες σε περίπτωση άρνησης;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "freely given consent GDPR Art.7 bargaining imbalance"
+  articles: ["GDPR Art.7"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E14
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Μη ελεύθερη συγκατάθεση — η βάση είναι άκυρη."
+        articles: ["GDPR Art.7"]
+
+E14:
+  question: "E14: Ειδική (Συγκεκριμένη) συγκατάθεση (Art. 7 GDPR). Αφορά συγκεκριμένο και ρητό σκοπό — όχι γενική ή ασαφή αποδοχή;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "specific consent GDPR Art.7 clear purpose separate consent"
+  articles: ["GDPR Art.7"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E15
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Μη ειδική συγκατάθεση — απαιτείται ξεχωριστή και σαφής έγκριση."
+        articles: ["GDPR Art.7"]
+
+E15:
+  question: "E15: Αδιαμφισβήτητη συγκατάθεση (Art. 7 GDPR). Δόθηκε με σαφή καταφατική ενέργεια — όχι σιωπή, αδράνεια ή προ-συμπληρωμένα πεδία;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "unambiguous consent affirmative action GDPR Art.4(11)"
+  articles: ["GDPR Art.4(11)", "GDPR Art.7"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E16
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Μη αδιαμφισβήτητη συγκατάθεση — η βάση είναι άκυρη."
+        articles: ["GDPR Art.4(11)", "GDPR Art.7"]
+
+E16:
+  question: "E16: Εν πλήρει επιγνώσει (Art. 7 GDPR). Το υποκείμενο ενημερώθηκε πλήρως πριν δώσει συγκατάθεση;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "informed consent GDPR Art.13 Art.7 prior information clear notice"
+  articles: ["GDPR Art.7", "GDPR Art.13"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E17
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Μη ενημερωμένη συγκατάθεση — απαιτείται πλήρης πληροφόρηση πριν τη συγκατάθεση."
+        articles: ["GDPR Art.7", "GDPR Art.13"]
+
+E17:
+  question: "E17: Η συγκατάθεση έχει ανακληθεί; (Art. 7(3) GDPR) Το δικαίωμα ανάκλησης είναι εξίσου εύκολο με την παροχή συγκατάθεσης;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "withdrawal of consent GDPR Art.7(3) easy as giving consent"
+  articles: ["GDPR Art.7(3)"]
+  options:
+    - label: "Ναι (ανακλήθηκε)"
+      value: yes
+      next:
+        result: NOT_ALLOWED
+        reason: "Η ανάκληση παύει τη νομική βάση — η επεξεργασία δεν επιτρέπεται."
+        articles: ["GDPR Art.7(3)"]
+    - label: "Όχι"
+      value: no
+      next: E17a
+
+E17a:
+  question: "E17α: Παράνομη επεξεργασία παρά τη συγκατάθεση (Κεφ. Γ.4 βιβλίου). Η επεξεργασία παραβιάζει άλλες διατάξεις GDPR ή ν.4624/2019 ανεξαρτήτως συγκατάθεσης;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "illegal processing despite consent GDPR requirements other obligations"
+  articles: ["GDPR Art.7", "ν.4624/2019"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        result: NOT_ALLOWED
+        reason: "Παράνομη επεξεργασία παρά τη συγκατάθεση — η επεξεργασία απαγορεύεται."
+        articles: ["GDPR Art.7"]
+    - label: "Όχι"
+      value: no
+      next:
+        conditions:
+          - if_node: E3
+            equals: yes
+            then: E22
+          - else: E23
+
+E18:
+  question: "E18: Ποια νομική βάση Art. 6(1) GDPR ισχύει;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "GDPR Article 6 lawful basis contract legal obligation vital interest public interest legitimate interest"
+  articles: ["GDPR Art.6(1)(b)", "GDPR Art.6(1)(c)", "GDPR Art.6(1)(d)", "GDPR Art.6(1)(e)", "GDPR Art.6(1)(f)"]
+  options:
+    - label: "Καμία"
+      value: none
+      next:
+        result: NOT_ALLOWED
+        reason: "Δεν υπάρχει νομική βάση επεξεργασίας — η επεξεργασία απαγορεύεται."
+        articles: ["GDPR Art.6"]
+    - label: "Σύμβαση (Art. 6(1)(b) GDPR)"
+      value: contract
+      next: E18a
+    - label: "Έννομη υποχρέωση (Art. 6(1)(c) GDPR)"
+      value: legal_obligation
+      next: E18b
+    - label: "Ζωτικό συμφέρον (Art. 6(1)(d) GDPR)"
+      value: vital_interest
+      next: E18c
+    - label: "Δημόσιο συμφέρον (Art. 6(1)(e) GDPR)"
+      value: public_interest
+      next: E18d
+    - label: "Έννομο συμφέρον (Art. 6(1)(f) GDPR)"
+      value: legitimate_interest
+      next: E18e
+
+E18a:
+  question: "E18α: Σύμβαση (Art. 6(1)(b) GDPR). Η επεξεργασία είναι αντικειμενικά αναγκαία για εκτέλεση ή σύναψη σύμβασης με το υποκείμενο — όχι απλώς βολική;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "contract necessity GDPR Art.6(1)(b)"
+  articles: ["GDPR Art.6(1)(b)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        conditions:
+          - if_node: E3
+            equals: yes
+            then: E22
+          - else: E23
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Η επεξεργασία δεν είναι αντικειμενικά αναγκαία για σύμβαση."
+        articles: ["GDPR Art.6(1)(b)"]
+
+E18b:
+  question: "E18β: Έννομη υποχρέωση (Art. 6(1)(c) GDPR). Υπάρχει συγκεκριμένη νομική διάταξη που επιβάλλει την επεξεργασία στον υπεύθυνο;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "legal obligation GDPR Art.6(1)(c)"
+  articles: ["GDPR Art.6(1)(c)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        conditions:
+          - if_node: E3
+            equals: yes
+            then: E22
+          - else: E23
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Δεν υπάρχει έννομη υποχρέωση που να καλύπτει την επεξεργασία."
+        articles: ["GDPR Art.6(1)(c)"]
+
+E18c:
+  question: "E18γ: Ζωτικό συμφέρον (Art. 6(1)(d) GDPR). Αδυναμία συγκατάθεσης και άμεσος κίνδυνος ζωής του υποκειμένου ή άλλου προσώπου;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "vital interests GDPR Art.6(1)(d)"
+  articles: ["GDPR Art.6(1)(d)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        conditions:
+          - if_node: E3
+            equals: yes
+            then: E22
+          - else: E23
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Δεν πληροίται το κριτήριο ζωτικού συμφέροντος."
+        articles: ["GDPR Art.6(1)(d)"]
+
+E18d:
+  question: "E18δ: Δημόσιο συμφέρον (Art. 6(1)(e) GDPR). Υπάρχει νομική πράξη που αναθέτει ρητά καθήκον δημοσίου συμφέροντος στον υπεύθυνο;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "public interest GDPR Art.6(1)(e)"
+  articles: ["GDPR Art.6(1)(e)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        conditions:
+          - if_node: E3
+            equals: yes
+            then: E22
+          - else: E23
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Δεν πληροίται το κριτήριο δημοσίου συμφέροντος."
+        articles: ["GDPR Art.6(1)(e)"]
+
+E18e:
+  question: "E18ε: Έννομο συμφέρον (Art. 6(1)(f) GDPR). Έχει γίνει στάθμιση και το έννομο συμφέρον υπερισχύει των δικαιωμάτων και ελευθεριών του υποκειμένου;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "legitimate interest balancing test GDPR Art.6(1)(f)"
+  articles: ["GDPR Art.6(1)(f)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        conditions:
+          - if_node: E3
+            equals: yes
+            then: E22
+          - else: E23
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Το έννομο συμφέρον δεν υπερισχύει των δικαιωμάτων του υποκειμένου."
+        articles: ["GDPR Art.6(1)(f)"]
+
+E22:
+  question: "E22: Ποια εξαίρεση Art. 9(2) GDPR ή Art. 10 GDPR ισχύει; (Εξειδικεύεται από ν.4624/2019 Art. 22-33 για το ελληνικό δίκαιο)"
+  node_group: special_categories
+  rag_trigger: true
+  rag_query: "special categories exceptions GDPR Art.9(2) Article 10 Greek law 4624"
+  articles: ["GDPR Art.9(2)", "GDPR Art.10"]
+  options:
+    - label: "Καμία"
+      value: none
+      next:
+        result: NOT_ALLOWED
+        reason: "Χωρίς εξαίρεση του Άρθρου 9(2) GDPR / Άρθρου 10 GDPR η επεξεργασία ευαίσθητων δεδομένων απαγορεύεται."
+        articles: ["GDPR Art.9(1)", "GDPR Art.9(2)", "GDPR Art.10"]
+    - label: "Ρητή συγκατάθεση"
+      value: explicit_consent
+      next: E22a
+    - label: "Λοιπές εξαιρέσεις"
+      value: other_exceptions
+      next: E22b
+
+E22a:
+  question: "E22α: Ρητή συγκατάθεση για ευαίσθητα (Art. 9(2)(a) GDPR). Είναι ειδική, ρητή (όχι σιωπηρή), αδιαμφισβήτητη και ανακλήσιμη;"
+  node_group: special_categories
+  rag_trigger: true
+  rag_query: "explicit consent special category data GDPR Art.9(2)(a)"
+  articles: ["GDPR Art.9(2)(a)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E23
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Ρητή συγκατάθεση ευαίσθητων δεδομένων δεν υπάρχει ή δεν είναι έγκυρη."
+        articles: ["GDPR Art.9(2)(a)"]
+
+E22b:
+  question: "E22β: Λοιπές εξαιρέσεις Art. 9(2)(b)-(j) GDPR. Πληρούνται οι προϋποθέσεις της εξαίρεσης και οι εξειδικεύσεις ν.4624/2019 Art. 22-33;"
+  node_group: special_categories
+  rag_trigger: true
+  rag_query: "GDPR Art.9(2) exceptions public interest employment judge health"
+  articles: ["GDPR Art.9(2)", "ν.4624/2019 Άρθρο 22"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E23
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Δεν πληρούνται οι προϋποθέσεις εξαίρεσης για ευαίσθητα δεδομένα."
+        articles: ["GDPR Art.9(2)"]
+
+E23:
+  question: "E23: Privacy by Design & by Default (Art. 25 GDPR, ν.4624/2019). Ενσωματωμένες εγγυήσεις προστασίας από τον σχεδιασμό και εξ ορισμού;"
+  node_group: obligations
+  rag_trigger: true
+  rag_query: "privacy by design by default GDPR Art.25"
+  articles: ["GDPR Art.25"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E24
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται Privacy by Design — η επεξεργασία επιτρέπεται μόνο με πρόσθετες εγγυήσεις."
+        articles: ["GDPR Art.25"]
+    - label: "Μερικώς"
+      value: partial
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται ενίσχυση του Privacy by Design / by Default."
+        articles: ["GDPR Art.25"]
+
+E24:
+  question: "E24: ROPA (Art. 30 GDPR). Τηρείται αρχείο δραστηριοτήτων επεξεργασίας με όλα τα στοιχεία Art. 30(1);"
+  node_group: obligations
+  rag_trigger: true
+  rag_query: "ROPA records processing activities GDPR Art.30"
+  articles: ["GDPR Art.30"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E25
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται τήρηση ROPA — η επεξεργασία επιτρέπεται με προειδοποίηση."
+        articles: ["GDPR Art.30"]
+
+E25:
+  question: "E25: DPIA (Art. 35 GDPR). Απαιτείται εκτίμηση αντικτύπου και έχει διενεργηθεί;"
+  node_group: obligations
+  rag_trigger: true
+  rag_query: "DPIA GDPR Art.35 high risk processing"
+  articles: ["GDPR Art.35"]
+  options:
+    - label: "Απαιτείται, δεν έγινε"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται DPIA και δεν έχει διενεργηθεί."
+        articles: ["GDPR Art.35"]
+    - label: "Δεν απαιτείται / Έγινε"
+      value: yes
+      next: E26
+
+E26:
+  question: "E26: DPO (Art. 37 GDPR, ν.4624/2019 Κεφ. ΣΤ). Απαιτείται υπεύθυνος προστασίας δεδομένων και έχει οριστεί;"
+  node_group: obligations
+  rag_trigger: true
+  rag_query: "DPO mandatory designation GDPR Art.37"
+  articles: ["GDPR Art.37", "GDPR Art.38", "GDPR Art.39"]
+  options:
+    - label: "Απαιτείται, δεν ορίστηκε"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται DPO αλλά δεν έχει οριστεί."
+        articles: ["GDPR Art.37"]
+    - label: "Δεν απαιτείται / Ορίστηκε"
+      value: yes
+      next: E27
+
+E27:
+  question: "E27: Εκτελών / Τρίτοι (Art. 28 GDPR). Τα δεδομένα διαβιβάζονται σε εκτελούντα ή τρίτο; Αν ναι, υπάρχει σύμβαση επεξεργασίας (DPA) με όλα τα στοιχεία Art. 28(3);"
+  node_group: obligations
+  rag_trigger: true
+  rag_query: "DPA processor contract GDPR Art.28"
+  articles: ["GDPR Art.28"]
+  options:
+    - label: "Ναι, χωρίς DPA"
+      value: missing_dpa
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Υπάρχει εκτελών επεξεργασίας χωρίς DPA — απαιτούνται ενισχυμένες εγγυήσεις."
+        articles: ["GDPR Art.28"]
+    - label: "Όχι / Ναι με DPA"
+      value: ok
+      next: E28
+
+E28:
+  question: "E28: Κοινολόγηση παραβίασης (Art. 33-34 GDPR). Υπάρχει διαδικασία γνωστοποίησης παραβίασης στην ΑΠΔΠΧ εντός 72 ωρών και ενημέρωσης υποκειμένου όταν υπάρχει υψηλός κίνδυνος;"
+  node_group: obligations
+  rag_trigger: true
+  rag_query: "breach notification GDPR Art.33 Art.34 72 hours"
+  articles: ["GDPR Art.33", "GDPR Art.34"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        result: ALLOWED
+        reason: "Η επεξεργασία επιτρέπεται — υπάρχουν διαδικασίες κοινολόγησης παραβίασης."
+        articles: ["GDPR Art.33", "GDPR Art.34"]
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται διαδικασία κοινολόγησης παραβίασης."
+        articles: ["GDPR Art.33", "GDPR Art.34"]
