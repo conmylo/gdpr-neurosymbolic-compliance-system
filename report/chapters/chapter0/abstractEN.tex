@@ -1,0 +1,39 @@
+
+\phantomsection
+\addcontentsline{toc}{section}{Abstract}
+
+\begin{center}
+  \centering
+  \textbf{\Large{Title}}
+  \vspace{0.5cm}
+
+  \textbf{\large{Development of a GDPR Compliance Assessment System using Retrieval-Augmented Generation and Decision Trees}}
+
+  \vspace{1cm}
+
+  \centering
+  \textbf{Abstract}
+\end{center}
+\begin{sloppypar}
+
+    This master's thesis presents the design, development, and evaluation of a hybrid Neuro-Symbolic system for automated compliance assessment under the General Data Protection Regulation (GDPR). The system combines two architectural layers: a deterministic \emph{Decision Tree Engine} and a probabilistic \emph{Retrieval-Augmented Generation} (RAG) Pipeline, achieving simultaneously legal accuracy, full auditability, and explanatory transparency.
+
+    The \emph{Decision Tree Engine} is implemented as a directed acyclic graph (DAG) of \textbf{35 nodes} defined declaratively in a YAML file, without any machine learning training. The nodes are distributed across five legal groups: scope of application, processing principles, legal basis, special categories, and controller obligations. The model encodes the legal framework established by the GDPR, Greek Law~4624/2019, and the guidelines of the European Data Protection Board (EDPB). Particular attention is given to the Greek national derogation under Article~21 of Law~4624/2019, which lowers the digital consent age threshold to 15 years, exercising the discretion granted by Article~8(1) GDPR. The traversal algorithm performs step-by-step node evaluation with support for early termination, producing outcomes in three categories: \emph{ALLOWED}, \emph{NOT\_ALLOWED}, and \emph{ALLOWED\_WITH\_SAFEGUARDS}, accompanied by a full audit trail.
+
+    The RAG Pipeline is selectively triggered by \textbf{32 of the 35 nodes}. It uses the locally-executed \emph{multilingual-e5-large} model (Microsoft/HuggingFace) via \emph{sentence-transformers} for cross-lingual retrieval from a \emph{ChromaDB} vector store, and \emph{GPT-4o} for generating legal explanations grounded exclusively in retrieved excerpts. Retrieval follows a balanced strategy splitting results 50/50 between statutory texts and guidance documents. The legal corpus is segmented using the \emph{Summary-Augmented Chunking} (SAC) technique, and per-node boolean metadata flags enable targeted filtering at query time. The user interface is implemented with \emph{Streamlit} as a single-process Python application.
+
+    Evaluation is structured at two levels. For the Decision Tree, a test suite of 30+ edge-case scenarios covering all five node groups, age boundary values, and compound conditions was executed with 100\% pass rate. For the RAG Pipeline, the \emph{RAGAS} framework was applied to 11 gold-standard evaluation nodes across 6 metrics, yielding Faithfulness~0.88, Answer Relevancy~0.85, Context Precision~0.81, and Context Recall~0.72. These results confirm a low rate of hallucination and high query–response alignment.
+
+    The findings demonstrate that combining deterministic legal logic with neural-embedding-based retrieval constitutes a viable architecture for legal AI applications, satisfying the dual requirement of accuracy and explainability. The system does not provide legal advice and does not replace the opinion of a qualified legal professional. It is designed as a compliance assessment support tool for Data Protection Officers (DPOs) and organisations operating under Greek and European data protection law.
+
+\end{sloppypar}
+\begin{flushright}
+  \vspace{0.5cm}
+  Konstantinos Mylonas
+  \\
+  MSc in Law \& Informatics
+  \\
+  University of Macedonia, Greece
+  \\
+  May 2026
+\end{flushright}

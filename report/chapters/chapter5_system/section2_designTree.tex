@@ -1,0 +1,378 @@
+\section{Σχεδιασμός του Δέντρου Απόφασης}
+\label{sec:design_tree}
+
+Το Δέντρο Απόφασης αποτελεί το ντετερμινιστικό θεμέλιο του συστήματος. Ένα κρίσιμο χαρακτηριστικό του σχεδιασμού του, το οποίο πρέπει να τονιστεί εξαρχής, είναι ότι \emph{δεν πρόκειται για δέντρο απόφασης μηχανικής μάθησης} --- δηλαδή δεν εκπαιδεύεται από δεδομένα όπως αλγόριθμοι τύπου \emph{CART} ή \emph{C4.5}. Αντιθέτως, πρόκειται για ένα \textbf{χειροποίητο λογικό γράφημα} (\emph{handcrafted rule graph}), του οποίου οι κόμβοι, οι συνθήκες και οι κλάδοι προκύπτουν αποκλειστικά από τη νομική ανάλυση που διεξήχθη στο Κεφάλαιο~\ref{chapter:decisionTreeNodes}. Η επιλογή αυτή είναι συνειδητή και θεμελιώδης: οποιαδήποτε χρήση αλγόριθμου εκπαίδευσης θα εισήγαγε αβεβαιότητα στη νομική κρίση, ακυρώνοντας τον κεντρικό ισχυρισμό της εργασίας περί ντετερμινιστικής και ελέγξιμης λήψης αποφάσεων.
+
+\subsection{Δομή Κόμβου και Σχήμα YAML}
+\label{subsec:node_schema}
+
+Η δομή του δέντρου αποθηκεύεται στο αρχείο \emph{decision\_tree.yaml}, μια ανθρωποαναγνώσιμη μορφή δεδομένων που επιτρέπει στον νομικό επιστήμονα να επιθεωρεί, να ελέγχει και να ενημερώνει τους κανόνες χωρίς γνώση προγραμματισμού. Κάθε κόμβος ορίζεται από τα ακόλουθα πεδία:
+
+\begin{lstlisting}[
+  language=yaml,
+  caption={Σχήμα ορισμού κόμβου στο αρχείο \emph{decision\_tree.yaml}},
+  label={lst:node_schema},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray},
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=1.5em,
+  framexleftmargin=1.5em
+]
+
+<node_id>:                    # Μοναδικό αναγνωριστικό (E1, E13, E18a ...)
+  question: "<string>"        # Νομική ερώτηση που παρουσιάζεται στον χρήστη
+  node_group: "<string>"      # scope | principles | legal_basis | ...
+  rag_trigger: <bool>         # true: ενεργοποιεί το RAG Pipeline
+  rag_query:   "<string>"     # Ερώτημα ανάκτησης (μόνο αν rag_trigger: true)
+  articles:    [<list>]       # Σχετικά άρθρα ΓΚΠΔ / ν.4624/2019
+  options:                    # Κατάλογος επιλογών (2 ή 3 επιλογές)
+    - label:  "<string>"      # Κείμενο που παρουσιάζεται στον χρήστη
+      value:  <string>        # Εσωτερική τιμή: yes/no/partial/contract/...
+      sets:                   # Προαιρετικό: ορισμός παράγωγης τιμής
+        <key>: <value>
+      next: <string|dict>     # Επόμενος κόμβος ή τερματικό αποτέλεσμα
+\end{lstlisting}
+
+\noindent
+Το πεδίο \emph{next} υποστηρίζει τρεις διαφορετικούς τύπους τιμών, οι οποίοι καλύπτουν το σύνολο των νομικών δρομολογήσεων:
+
+\begin{itemize}
+  \item \textbf{Άμεση αναφορά}: απλή συμβολοσειρά (π.χ. \emph{next: E5}) --- μεταφορά ελέγχου στον κόμβο με το δεδομένο αναγνωριστικό.
+  \item \textbf{Inline τερματικό}: λεξικό με πεδία \emph{result}, \emph{reason} και \emph{articles} --- ο κλάδος αυτός οδηγεί απευθείας σε αποτέλεσμα χωρίς μεταφορά σε άλλο κόμβο.
+  \item \textbf{Υπό-συνθήκη δρομολόγηση}: λεξικό με κλειδί \emph{conditions} που περιέχει κατάλογο συνθηκών τύπου \emph{if\_node / equals / then / else} --- ο επόμενος κόμβος εξαρτάται από προηγούμενες απαντήσεις.
+\end{itemize}
+
+\noindent
+Ο μηχανισμός \emph{sets} επιτρέπει σε ορισμένες επιλογές να θέτουν τιμές στο λεξικό απαντήσεων (π.χ. ο κόμβος E3 ορίζει \emph{is\_sensitive: yes/no}), οι οποίες αξιοποιούνται στη συνέχεια από τον μηχανισμό υπό-συνθήκης δρομολόγησης. Αυτή η προσέγγιση επιτρέπει την έκφραση σύνθετων νομικών εξαρτήσεων --- π.χ. ο κόμβος E17a δρομολογεί στον E22 μόνο αν ο E3 είχε απαντηθεί με «Ναι» (ειδικές κατηγορίες) --- χωρίς να αποθηκεύεται πλεονάζον πλαίσιο.
+
+\subsection{Παραδείγματα Κόμβων}
+\label{subsec:node_examples}
+
+Παρατίθενται τρεις χαρακτηριστικοί κόμβοι που αντιπροσωπεύουν τους τρεις τύπους αξίας του πεδίου \emph{next}: άμεση αναφορά, inline τερματικό αποτέλεσμα και υπό-συνθήκη δρομολόγηση.
+
+\begin{lstlisting}[
+  language=yaml,
+  caption={Κόμβος E1: δυαδικές επιλογές, inline τερματικό για κλάδο «Όχι»},
+  label={lst:node_e1},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray},
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=1.5em,
+  framexleftmargin=1.5em
+]
+E1:
+  question: "E1: Τα δεδομένα αφορούν φυσικό πρόσωπο; (Νομικά πρόσωπα, οργανισμοί και στατιστικά συγκεντρωτικά στοιχεία εξαιρούνται)"
+  node_group: scope
+  rag_trigger: false
+  articles: ["GDPR Art.4(1)", "GDPR Art.2(1)"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E1a          # άμεση αναφορά στον επόμενο κόμβο
+    - label: "Όχι"
+      value: no
+      next:
+        result: ALLOWED  # inline τερματικό αποτέλεσμα
+        reason: "Εκτός πεδίου GDPR -- δεν αφορά φυσικό πρόσωπο."
+        articles: ["GDPR Art.2(1)"]
+\end{lstlisting}
+
+\begin{lstlisting}[
+  language=yaml,
+  caption={Κόμβος E5: τριαδικές επιλογές (Ναι/Όχι/Μερικώς) με δύο inline τερματικά},
+  label={lst:node_e5},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray},
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=1.5em,
+  framexleftmargin=1.5em
+]
+E5:
+  question: "E5: Αρχή Διαφάνειας (Art.5(1)(a) GDPR). Το υποκείμενο
+    έχει ενημερωθεί για σκοπό, νομική βάση, υπεύθυνο και δικαιώματα
+    (Art.13-14 GDPR);"
+  node_group: principles
+  rag_trigger: true
+  rag_query: "transparency information obligation privacy notice
+    GDPR Art.13 Art.14"
+  articles: ["GDPR Art.5(1)(a)", "GDPR Art.13", "GDPR Art.14"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next: E6             # άμεση αναφορά
+    - label: "Όχι"
+      value: no
+      next:
+        result: NOT_ALLOWED
+        reason: "Πλήρης απουσία ενημέρωσης -- παραβίαση αρχής
+          διαφάνειας."
+        articles: ["GDPR Art.5(1)(a)", "GDPR Art.13", "GDPR Art.14"]
+    - label: "Μερικώς"
+      value: partial
+      next:
+        result: ALLOWED_WITH_SAFEGUARDS
+        reason: "Απαιτείται συμπλήρωση ενημέρωσης -- εφαρμόστε
+          Art.13-14 GDPR."
+        articles: ["GDPR Art.5(1)(a)", "GDPR Art.13", "GDPR Art.14"]
+\end{lstlisting}
+
+\begin{lstlisting}[
+  language=yaml,
+  caption={Κόμβος E17a: υπό-συνθήκη δρομολόγηση βάσει απάντησης κόμβου E3},
+  label={lst:node_e17a},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray},
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=1.5em,
+  framexleftmargin=1.5em
+]
+E17a:
+  question: "E17alpha: Παράνομη επεξεργασία παρά τη συγκατάθεση.
+    Η επεξεργασία παραβιάζει άλλες διατάξεις GDPR ή ν.4624/2019
+    ανεξαρτήτως συγκατάθεσης;"
+  node_group: legal_basis
+  rag_trigger: true
+  rag_query: "illegal processing despite consent GDPR requirements
+    other obligations"
+  articles: ["GDPR Art.7", "n.4624/2019"]
+  options:
+    - label: "Ναι"
+      value: yes
+      next:
+        result: NOT_ALLOWED
+        reason: "Παράνομη επεξεργασία παρά τη συγκατάθεση."
+        articles: ["GDPR Art.7"]
+    - label: "Όχι"
+      value: no
+      next:
+        conditions:           # υπο-συνθήκη δρομολόγηση
+          - if_node: E3       # αν ο E3 είχε απαντηθεί "yes"
+            equals: yes
+            then: E22         # -> ειδικές κατηγορίες
+          - else: E23         # -> υποχρεώσεις
+\end{lstlisting}
+
+\noindent
+Τα παραπάνω παραδείγματα αναδεικνύουν τρία βασικά σχεδιαστικά χαρακτηριστικά. Πρώτον, οι επιλογές δεν είναι αναγκαστικά δυαδικές: ο κόμβος E5 υποστηρίζει τριαδική κρίση (Ναι/Όχι/Μερικώς), επιτρέποντας τη διαβάθμιση της συμμόρφωσης αντί μόνο της δυαδικής κρίσης. Δεύτερον, το \emph{inline} τερματικό αποτέλεσμα επιτρέπει τον πρώιμο τερματισμό της διάσχισης χωρίς ξεχωριστό φυλλικό κόμβο, μειώνοντας τον αριθμό των απαραίτητων εγγραφών YAML. Τρίτον, ο μηχανισμός \emph{conditions} υλοποιεί σύνθετη νομική λογική (εξάρτηση μεταξύ απομακρυσμένων κόμβων) χωρίς να απαιτεί κώδικα Python.
+
+\subsection{Καταστάσεις Αποτελέσματος}
+\label{subsec:result_states}
+
+Το δέντρο απόφασης παράγει τρεις δυνατές καταστάσεις αποτελέσματος, οι οποίες αντιστοιχούν σε διακριτά νομικά συμπεράσματα και ενέργειες του συστήματος, όπως περιγράφεται στον Πίνακα~\ref{tab:result_states}.
+
+\begin{table}[H]
+\centering
+\caption{Καταστάσεις αποτελέσματος του δέντρου απόφασης}
+\label{tab:result_states}
+\resizebox{0.8\textwidth}{!}{%
+\begin{tabular}{@{}p{3.cm}p{4.5cm}p{4.5cm}@{}}
+\toprule
+\textbf{Κατάσταση} & \textbf{Νομική σημασία} & \textbf{Ενέργεια RAG} \\
+\midrule
+\emph{ALLOWED} & Η επεξεργασία επιτρέπεται --- όλες οι νομικές προϋποθέσεις πληρούνται & Ανενεργό (δεν παράγεται εξήγηση) \\[10pt]
+\emph{NOT ALLOWED} & Η επεξεργασία απαγορεύεται --- παραβίαση αναγκαστικής διάταξης & Ενεργοποιείται αν \emph{rag\_trigger: true} στον κόμβο --- παράγεται αιτιολογία παραβίασης \\[10pt]
+\emph{ALLOWED WITH SAFEGUARDS} & Η επεξεργασία επιτρέπεται υπό αίρεση --- απαιτούνται πρόσθετα τεχνικά ή οργανωτικά μέτρα & Ενεργοποιείται αν \emph{rag\_trigger: true} --- παράγεται αναλυτική λίστα απαιτούμενων μέτρων \\
+\bottomrule
+\end{tabular}%
+}% end resizebox
+\end{table}
+
+\noindent
+Σημειώνεται ότι η κατάσταση \emph{ALLOWED\_WITH\_SAFEGUARDS} δεν αποτελεί «μερική έγκριση» αλλά πλήρη νομική κρίση: η επεξεργασία επιτρέπεται \emph{εφόσον} ληφθούν συγκεκριμένα μέτρα. Παραδείγματα τέτοιων καταστάσεων είναι η ελλιπής ενημέρωση του υποκειμένου (E5/Μερικώς), η απουσία πολιτικής διατήρησης (E9/Όχι) ή η μη ολοκλήρωση DPIA (E25/Απαιτείται). Σε κάθε περίπτωση, το RAG Pipeline παράγει στοχευμένη εξήγηση των απαιτούμενων ενεργειών βάσει του σχετικού άρθρου.
+
+\subsection{Αλγόριθμος Διάσχισης}
+\label{subsec:traversal_algo}
+
+Η Μηχανή Δέντρου Απόφασης εκθέτει δύο δημόσιες μεθόδους: 
+\begin{itemize}
+    \item την \emph{evaluate\_deterministic(data)}, η οποία εκτελεί \textbf{μερική} διάσχιση (παράμετρος $partial=\textbf{true}$) και επιστρέφει αποτέλεσμα μόλις οι ήδη δοθείσες απαντήσεις το επιτρέπουν,
+    \item και την \emph{evaluate(data)}, η οποία εκτελεί \textbf{πλήρη} διάσχιση (παράμετρος $partial=\textbf{false}$).
+\end{itemize}  
+Η πρώτη καλείται μετά από κάθε απάντηση για έλεγχο πρώιμου τερματισμού, η δεύτερη ορίζεται για πλήρη αξιολόγηση. Και οι δύο εκτελούν την αναδρομική συνάρτηση \emph{\_traverse()} που παρουσιάζεται στον Αλγόριθμο~\ref{alg:dt_traversal}.
+
+\begin{algorithm}[htbp]
+\caption{Αλγόριθμος Διάσχισης Δέντρου Απόφασης}
+\label{alg:dt_traversal}
+\begin{algorithmic}[1]
+\Require $data$: λεξικό απαντήσεων $\{node\_id \to value\}$
+\Require $node\_id$: αναγνωριστικό εκκίνησης (αρχικά: \emph{``E1''})
+\Require $partial$: \textbf{bool} (\textbf{true} $\to$ πρώιμος τερματισμός)
+\Ensure \emph{ComplianceResult} ή \textbf{None} (αν $partial=\textbf{true}$ και η απάντηση λείπει)
+
+\Function{Traverse}{$data$, $node\_id$, $partial$}
+    \State $node \gets tree[node\_id]$
+    \If{$\emph{`result'} \in node$} \Comment{Φυλλικός κόμβος}
+        \State \Return $\Call{BuildResult}{node}$
+    \EndIf
+    \State $answer \gets data[node\_id]$ \textbf{if} $node\_id \in data$ \textbf{else} \textbf{None}
+    \If{$answer = \textbf{None}$} \Comment{Απάντηση μη διαθέσιμη}
+        \State \Return \textbf{None}
+    \EndIf
+    \State $option \gets \Call{FindOption}{node.options,\; answer}$ \Comment{Αντιστοίχιση βάσει \emph{value}}
+    \If{$option = \textbf{None}$}
+        \State \Return \textbf{None}
+    \EndIf
+    \State $audit \mathrel{+}= \Call{AuditEntry}{node\_id,\; node.question,\; option.label}$
+    \For{\textbf{each} $(key,\;val)$ \textbf{in} $option.sets$}
+        \State $data[key] \gets val$ \Comment{Προπαγάτωση παράγωγης τιμής}
+    \EndFor
+    \State $next \gets \Call{ResolveNext}{option.next,\; data}$
+    \If{$next$ είναι \emph{inline} αποτέλεσμα (dict με κλειδί \emph{`result'})}
+        \If{$node.rag\_trigger = \textbf{true}$ \textbf{and} RAG ενεργό}
+            \State $explanations \mathrel{+}= \Call{RAGGenerate}{node.rag\_query,\; node\_id}$
+        \EndIf
+        \State \Return $\Call{BuildResult}{next}$
+    \EndIf
+    \State \Return $\Call{Traverse}{data,\; next,\; partial}$ \Comment{Αναδρομική κλήση}
+\EndFunction
+\Statex
+\Function{ResolveNext}{$next\_spec$, $data$}
+    \If{$next\_spec$ είναι string}
+        \State \Return $next\_spec$ \Comment{Άμεση αναφορά σε κόμβο}
+    \EndIf
+    \If{$\emph{`conditions'} \in next\_spec$}
+        \For{\textbf{each} $cond$ \textbf{in} $next\_spec.conditions$}
+            \If{$\emph{`if\_node'} \in cond$ \textbf{and} $data[cond.if\_node] = cond.equals$}
+                \State \Return $cond.then$
+            \EndIf
+            \If{$\emph{`else'} \in cond$}
+                \State \Return $cond.else$
+            \EndIf
+        \EndFor
+    \EndIf
+    \State \Return $next\_spec$ \Comment{\emph{Inline} αποτέλεσμα}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.82\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small, >=stealth,
+  startend/.style={draw, rounded corners=10pt, fill=gray!18, text width=4.8cm,
+    minimum height=0.85cm, align=center, font=\footnotesize},
+  proc/.style={draw, rounded corners=3pt, fill=blue!7, text width=4.8cm,
+    minimum height=0.85cm, align=center, font=\footnotesize},
+  dec/.style={draw, diamond, aspect=3.0, fill=yellow!25, draw=orange!65!black,
+    text width=3.4cm, align=center, font=\footnotesize, inner sep=2pt},
+  ragproc/.style={draw, rounded corners=3pt, fill=purple!10, text width=4.8cm,
+    minimum height=0.85cm, align=center, font=\footnotesize},
+  term/.style={draw, rounded corners=10pt, fill=green!18, draw=green!55!black,
+    text width=4.8cm, minimum height=0.85cm, align=center, font=\footnotesize},
+  arrow/.style={->, thick},
+  darrow/.style={->, dashed, thick, gray!60},
+]
+
+%% Κυρια κατακορυφη ροη
+\node[startend] (start)   at (0,  0.0)  {\textbf{Είσοδος}\\$data,\; node\_id = \textit{"E1"}$};
+\node[proc]     (load)    at (0, -1.7)  {$node \gets tree[node\_id]$\\από αρχείο YAML};
+\node[dec]      (isleaf)  at (0, -3.5)  {Φυλλικός\\κόμβος;};
+\node[proc]     (eval)    at (0, -5.6)  {$answer \gets data[node\_id]$\\{\scriptsize αν δεν υπάρχει $\to$ \textbf{None}}};
+\node[proc]     (audit)   at (0, -7.3)  {$\Call{AuditEntry}{node\_id,\;answer}$\\{\scriptsize (καταγραφή \emph{audit trail})}};
+\node[dec]      (ragtrig) at (0, -9.1)  {$node.rag\_trigger$\\$= \textbf{true}$;};
+\node[proc]     (explempty) at (0,-11.0){$explanation \gets \emptyset$};
+\node[dec]      (answerq) at (0,-12.8)  {$next$ είναι\\inline αποτέλεσμα;};
+\node[proc]     (merge)   at (0,-14.7)  {$next \gets \Call{ResolveNext}{option.next,\;data}$};
+\node[dec]      (inline)  at (0,-16.4)  {$next$ τερματικό\\αποτέλεσμα;};
+\node[startend] (recurse) at (0,-18.3)  {$\Call{Traverse}{data,\;next,\;partial}$\\{\scriptsize αναδρομή}};
+
+%% Εξοδοι δεξια
+\node[term]    (result1)  at (7.5, -3.5) {\textbf{ΕΠΙΣΤΡΟΦΗ}\\$\Call{BuildResult}{node}$};
+\node[ragproc] (ragcall)  at (7.5, -9.1) {$\Call{RAGGenerate}{node.rag\_query}$\\$explanation \gets \ldots$};
+\node[proc]    (findopt)  at (7.5,-12.8) {$option \gets \Call{FindOption}{}$\\$\Call{sets}{} \to data$};
+\node[term]    (result2)  at (7.5,-16.4) {\textbf{ΕΠΙΣΤΡΟΦΗ}\\$\Call{BuildResult}{next}$};
+
+%% Βελη κυριας ροης
+\draw[arrow] (start)   -- (load);
+\draw[arrow] (load)    -- (isleaf);
+\draw[arrow] (isleaf)  -- node[left, font=\scriptsize]{ΟΧΙ}  (eval);
+\draw[arrow] (eval)    -- (audit);
+\draw[arrow] (audit)   -- (ragtrig);
+\draw[arrow] (ragtrig) -- node[left, font=\scriptsize]{ΟΧΙ}  (explempty);
+\draw[arrow] (explempty) -- (answerq);
+\draw[arrow] (answerq) -- node[left, font=\scriptsize]{ΟΧΙ}  (merge);
+\draw[arrow] (merge)   -- (inline);
+\draw[arrow] (inline)  -- node[left, font=\scriptsize]{ΟΧΙ}  (recurse);
+
+%% Βελη ΝΑΙ
+\draw[arrow] (isleaf)  -- node[above, font=\scriptsize]{ΝΑΙ}    (result1);
+\draw[arrow] (ragtrig) -- node[above, font=\scriptsize]{ΝΑΙ}    (ragcall);
+\draw[arrow] (ragcall.south) -- ++(0,-0.5) -- ++(-1.4,0) |- (answerq.east);
+\draw[arrow] (answerq) -- node[above, font=\scriptsize]{ΝΑΙ}    (findopt);
+\draw[arrow] (findopt.south) -- ++(0,-0.35) -- ++(-1.2,0) |- (merge.east);
+\draw[arrow] (inline)  -- node[above, font=\scriptsize]{ΝΑΙ}    (result2);
+
+%% Loopback αναδρομη
+\draw[darrow] (recurse.west) -- ++(-2.0,0) -- ++(0,16.6) -- (load.west)
+  node[midway, left, font=\scriptsize\itshape]{αναδρομή};
+
+\end{tikzpicture}%
+}
+\caption{Διάγραμμα ροής του αλγορίθμου διάσχισης. Η κύρια κατακόρυφη ροή αντιστοιχεί στην εκτέλεση ενός κόμβου, ενώ η διακεκομμένη γραμμή αριστερά απεικονίζει την αναδρομική κλήση προς τον επόμενο κόμβο. Η ενεργοποίηση του RAG (ΝΑΙ του $rag\_trigger$) εκτελείται πριν από την επιστροφή του τελικού αποτελέσματος. Ο έλεγχος \emph{FindOption} και \emph{sets} εκτελείται αφού επαληθευθεί ότι το $next$ δεν είναι ήδη inline αποτέλεσμα.}
+\label{fig:traversal_flowchart}
+\end{figure}
+
+Η αναδρομική φύση του αλγορίθμου εξασφαλίζει ότι κάθε κόμβος εκτελείται ακριβώς μία φορά ανά αξιολόγηση, χωρίς κυκλικές εξαρτήσεις, αφού το δέντρο αποτελεί κατευθυνόμενο ακυκλικό γράφο (\emph{DAG}). Η κλήση \Call{AuditEntry}{} (γραμμή~8 του αλγορίθμου) εξασφαλίζει ότι κάθε βήμα της αξιολόγησης καταγράφεται με το αναγνωριστικό κόμβου, το κείμενο της ερώτησης και το label της επιλεχθείσας επιλογής, παράγοντας ένα πλήρως ελέγξιμο ίχνος (\emph{audit trail}) που συμπεριλαμβάνεται στην τελική αναφορά. Σημαντική λεπτομέρεια: η ενεργοποίηση του RAG (γραμμές~14--17) πραγματοποιείται μόνο όταν ο κλάδος καταλήγει σε \emph{inline} τερματικό αποτέλεσμα, όχι όταν μεταφέρεται ο έλεγχος σε επόμενο κόμβο. Αυτό σημαίνει ότι το RAG ενεργοποιείται μόνο τη στιγμή της τελικής νομικής κρίσης, και όχι κατά τη διάρκεια της διάσχισης.
+
+\subsection{Οργάνωση Κόμβων ανά Νομική Ομάδα}
+\label{subsec:node_organization}
+
+Οι 35 κόμβοι αποφάσεων οργανώνονται σε πέντε λογικές ομάδες βάσει του πεδίου \emph{node\_group} στο YAML, οι οποίες αντιστοιχούν στα νομικά ζητήματα που αναλύθηκαν στο Κεφάλαιο~\ref{chapter:decisionTreeNodes} και παρουσιάζονται στον Πίνακα~\ref{tab:node_groups}.
+
+\begin{table}[H]
+\centering
+\caption{Οργάνωση κόμβων ανά νομική ομάδα (\emph{node\_group})}
+\label{tab:node_groups}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllcc@{}}
+\toprule
+\textbf{Ομάδα} & \textbf{Κόμβοι} & \textbf{Νομικό αντικείμενο} & \textbf{Σύνολο} & \textbf{RAG} \\
+\midrule
+Πεδίο Εφαρμογής
+  & E1, E1a, E2, E2a
+  & Ορισμός προσωπικών δεδομένων, ανωνυμοποίηση, ηλικία ανηλίκου
+  & 4 & 3 \\[4pt]
+Αρχές Επεξεργασίας
+  & E4--E11
+  & Νομιμότητα, διαφάνεια, σκοπός, ελαχιστοποίηση, ακρίβεια, αποθήκευση, ασφάλεια, λογοδοσία
+  & 8 & 8 \\[4pt]
+Νομική Βάση
+  & E12--E18ε
+  & Συγκατάθεση (5 ποιοτικοί έλεγχοι + ανάκληση), εναλλακτικές βάσεις Art.6(1)(b--f)
+  & 13 & 12 \\[4pt]
+Ειδικές Κατηγορίες
+  & E3, E22, E22a, E22b
+  & Αναγνώριση ευαίσθητων δεδομένων, εξαιρέσεις Art.9(2), ρητή συγκατάθεση, εθνικές παρεκκλίσεις
+  & 4 & 3 \\[4pt]
+Υποχρεώσεις
+  & E23--E28
+  & \emph{Privacy by Design}, ROPA, DPIA, DPO, DPA εκτελούντος, κοινολόγηση παραβίασης
+  & 6 & 6 \\
+\midrule
+\textbf{Σύνολο} & & & \textbf{35} & \textbf{32} \\
+\bottomrule
+\end{tabular}%
+}% end resizebox
+\end{table}
+
+\noindent
+Η κωδικοποίηση των κόμβων ακολουθεί τη λογική σειρά αξιολόγησης: πρώτα ελέγχεται αν η πράξη εμπίπτει στο πεδίο εφαρμογής (E1--E3), στη συνέχεια αν τηρούνται οι βασικές αρχές (E4--E11), έπειτα αν υφίσταται έγκυρη νομική βάση (E12--E18ε) μαζί με τυχόν εξαιρέσεις για ευαίσθητα δεδομένα (E22--E22β), και τέλος αν εκπληρώνονται οι οργανωτικές υποχρεώσεις (E23--E28). Η αλληλουχία αυτή μιμείται πιστά τη μέθοδο νομικής υπαγωγής (\emph{legal subsumption}): δεν εξετάζεται ποτέ η νομική βάση επεξεργασίας για δεδομένα που δεν εμπίπτουν στο πεδίο εφαρμογής του ΓΚΠΔ, ούτε οι υποχρεώσεις αν ήδη έχει διαπιστωθεί απαγόρευση.
+
+Ιδιαίτερη σχεδιαστική επιλογή αποτελεί η τοποθέτηση του κόμβου E3 (ειδικές κατηγορίες) στα πρώτα στάδια της ροής, πριν από τον έλεγχο της νομικής βάσης. Αυτό επιτρέπει στον μηχανισμό \emph{conditions} των κόμβων E17a και E18a--E18e να δρομολογούν αυτόματα τη ροή προς τους κόμβους E22--E22β όταν ανιχνεύονται ευαίσθητα δεδομένα, χωρίς επαναληπτική διατύπωση της ίδιας συνθήκης στις 6 αντίστοιχες διακλαδώσεις. Οι τρεις κόμβοι χωρίς ενεργοποιητή RAG (E1, E3, E12) αντιστοιχούν σε νομικές κρίσεις απλής ταξινόμησης όπου η γλωσσική επεξήγηση δεν προσθέτει αξία: το σύστημα είτε εκτός πεδίου εφαρμογής (E1), είτε απλώς κατηγοριοποιεί τα δεδομένα (E3), είτε δρομολογεί βάσει νομικής βάσης (E12).

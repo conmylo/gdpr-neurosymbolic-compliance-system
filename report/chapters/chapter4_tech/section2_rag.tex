@@ -1,0 +1,65 @@
+\section{Εμπλουτισμένη Παραγωγή μέσω Ανάκτησης (\emph{RAG})}
+\label{sec:tech_rag}
+
+Η τεχνολογία της Εμπλουτισμένης Παραγωγής μέσω Ανάκτησης (\emph{Retrieval-Augmented Generation} --- \emph{RAG}) συνιστά τον ακρογωνιαίο λίθο για την ασφαλή αξιοποίηση των γλωσσικών μοντέλων σε νομικά περιβάλλοντα. Επιτρέπει στα μοντέλα να ανακτούν και να ενσωματώνουν δυναμικά νέα, εξειδικευμένη πληροφορία από εξωτερικές βάσεις δεδομένων, προτού παράξουν την τελική τους απάντηση. Η αρχιτεκτονική αυτή απεικονίζεται στο Σχήμα~\ref{fig:rag_pipeline}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small, >=stealth,
+  node distance=0.9cm and 1.5cm,
+  doc/.style={draw, rounded corners=4pt, fill=gray!12, text width=2.5cm,
+    minimum height=1.0cm, align=center, font=\footnotesize},
+  proc/.style={draw, rounded corners=4pt, fill=blue!10, text width=2.5cm,
+    minimum height=1.0cm, align=center, font=\footnotesize},
+  store/.style={draw, rounded corners=4pt, fill=orange!18, text width=2.5cm,
+    minimum height=1.0cm, align=center, font=\footnotesize},
+  outbox/.style={draw, rounded corners=4pt, fill=green!18, draw=green!60!black,
+    text width=2.5cm, minimum height=1.0cm, align=center, font=\footnotesize},
+  arrow/.style={->, thick},
+  darrow/.style={->, dashed, gray!60, thick}
+]
+
+%% ── Ευρετηρίαση εγγράφων (πάνω) ─────────────────────────────────────────────
+\node[doc] (docs) {Νομικά Έγγραφα\\ΓΚΠΔ, ν.~4624/2019\\EDPB κτλ.};
+\node[proc, right=1.6cm of docs] (chunk)  {Κατάτμηση\\(\emph{Chunking})};
+\node[proc, right=1.6cm of chunk] (emb_d) {Διανυσματική\\Αναπαράσταση\\(\emph{Embedding})};
+\node[store, right=1.6cm of emb_d] (vdb)  {Βάση\\Διανυσμάτων\\(\emph{Vector DB})};
+
+\draw[darrow] (docs)  -- (chunk)  node[midway, above, font=\scriptsize] {προεπεξεργασία};
+\draw[darrow] (chunk) -- (emb_d);
+\draw[darrow] (emb_d) -- (vdb)   node[midway, above, font=\scriptsize] {αποθήκευση};
+
+%% ── Αγωγός ερωτήματος (κάτω) ────────────────────────────────────────────────
+\node[proc, below=2.2cm of docs]  (query)   {Ερώτημα\\Χρήστη};
+\node[proc, right=1.6cm of query] (emb_q)   {Διανυσματική\\Αναπαράσταση};
+\node[proc, right=1.6cm of emb_q] (retrieve){Ανάκτηση\\(\emph{Top-k Chunks})};
+\node[proc, right=1.6cm of retrieve](llm)   {\emph{LLM}\\+ Πλαίσιο};
+\node[outbox,  right=1.6cm of llm]   (answer)  {Νομική\\Απάντηση};
+
+\draw[arrow] (query)    -- (emb_q);
+\draw[arrow] (emb_q)    -- (retrieve) node[midway, above, font=\scriptsize] {ομοιότητα};
+\draw[arrow] (retrieve) -- (llm);
+\draw[arrow] (llm)      -- (answer);
+
+%% ── Vector DB → ανάκτηση ─────────────────────────────────────────────────────
+\draw[arrow] (vdb.south) -- ++(0,-0.5) -| (retrieve.north)
+  node[near start, above, font=\scriptsize] {αναζήτηση};
+
+\end{tikzpicture}%
+}
+\caption{Αρχιτεκτονική αγωγού \emph{RAG}. Η ροή διακρίνεται σε δύο φάσεις: η ευρετηρίαση νομικών εγγράφων με διανυσματική αναπαράσταση (επάνω, διακεκομμένα βέλη) και η επεξεργασία ερωτήματος με ανάκτηση και παραγωγή κειμένου (κάτω, συμπαγή βέλη).}
+\label{fig:rag_pipeline}
+\end{figure}
+
+\subsection{RAG έναντι Μικρο-ρύθμισης στη Νομική Πληροφορική}
+Στον τομέα της κανονιστικής συμμόρφωσης, η επιλογή του συστήματος \emph{RAG} υπερτερεί στρατηγικά έναντι της μικρο-ρύθμισης (\emph{fine-tuning}) του ίδιου του μοντέλου. Καθώς το νομικό πλαίσιο (π.χ. νέες αποφάσεις της ΑΠΔΠΧ, κατευθυντήριες γραμμές του EDPB) μεταβάλλεται συνεχώς, το \emph{RAG} επιτρέπει την άμεση ενημέρωση της βάσης γνώσης χωρίς το τεράστιο υπολογιστικό κόστος της επανεκπαίδευσης του αλγορίθμου. Παράλληλα, σε αντίθεση με τη μικρο-ρύθμιση όπου η γνώση κωδικοποιείται αδιαφανώς στις παραμέτρους του μοντέλου, το \emph{RAG} εξασφαλίζει απαράμιλλη διαφάνεια, παρέχοντας ακριβείς παραπομπές και συνδέσμους προς τα νομικά έγγραφα από τα οποία άντλησε την πληροφορία.
+
+\subsection{Η Πρόκληση των Νομικών Κειμένων}
+\label{subsec:ragIssues}
+Παρά τα πλεονεκτήματά της, η εφαρμογή του \emph{RAG} σε νομικά κείμενα αντιμετωπίζει ένα θεμελιώδες εμπόδιο που στη βιβλιογραφία αναφέρεται ως «Αναντιστοιχία Ανάκτησης σε Επίπεδο Εγγράφου» (\emph{Document-Level Retrieval Mismatch}). Το φαινόμενο αυτό παρατηρείται όταν το σύστημα αναζήτησης ανασύρει νομικές ρήτρες από εντελώς λανθασμένα έγγραφα, επειδή πολλά νομικά κείμενα (όπως οι συμβάσεις ή οι νόμοι) μοιράζονται παρόμοια δομή και ορολογία. Ταυτόχρονα, τα νομικά έγγραφα είναι ιεραρχικά δομημένα και το νόημά τους εξαρτάται από διασταυρούμενες παραπομπές. Η κοινή πρακτική της κατάτμησης ενός κειμένου σε σταθερό αριθμό λέξεων (\emph{token-level chunking}) αποδεικνύεται συχνά καταστροφική, καθώς αποκόπτει το κείμενο στη μέση μιας νομικής εξαίρεσης, αλλοιώνοντας τη νομική ερμηνεία.
+
+\subsection{Προηγμένες Τεχνικές Κατάτμησης}
+\label{subsec:ragAdvanced}
+Για την επίλυση των παραπάνω προβλημάτων, η παρούσα εργασία ενσωματώνει προηγμένες τεχνικές προεπεξεργασίας. Αντί για τυχαία διαίρεση, εφαρμόζεται η «Ιεραρχική Κατάτμηση» (\emph{Hierarchical Chunking}) και η «Κατάτμηση βάσει Συνόρων Ρητρών» (\emph{Clause-Boundary Segmentation}), όπου το κείμενο τεμαχίζεται οργανικά ανά άρθρο και παράγραφο νόμου, διατηρώντας ακέραιη τη νομοθετική δομή. Επιπλέον, κρίσιμη κρίνεται η τεχνική της «Εμπλουτισμένης Κατάτμησης με Περίληψη» (\emph{Summary-Augmented Chunking} --- \emph{SAC}). Με τη μέθοδο \emph{SAC}, το σύστημα προσθέτει σε κάθε μικρό τμήμα κειμένου μια συνθετική περίληψη ολόκληρου του εγγράφου, εισάγοντας το απαραίτητο ευρύτερο νομικό πλαίσιο και μειώνοντας δραστικά το ποσοστό λανθασμένης ανάκτησης.

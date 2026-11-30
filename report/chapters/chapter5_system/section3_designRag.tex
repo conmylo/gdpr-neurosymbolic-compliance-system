@@ -1,0 +1,207 @@
+\section{Σχεδιασμός του RAG Pipeline}
+\label{sec:design_rag}
+
+Το RAG Pipeline αποτελεί το Νευρωνικό Επίπεδο του συστήματος και ενεργοποιείται αποκλειστικά κατόπιν εντολής του Δέντρου Απόφασης. Ο σχεδιασμός του αναπτύσσεται σε δύο χρονικά διακριτές φάσεις: την \textbf{Φάση Ευρετηρίασης} (Offline Ingestion Phase), η οποία εκτελείται μία φορά κατά την εγκατάσταση του συστήματος, και τη \textbf{Φάση Ανάκτησης και Παραγωγής} (Online Retrieval \& Generation Phase), η οποία εκτελείται σε πραγματικό χρόνο κατά κάθε κλήση.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small, >=stealth,
+  doc/.style={draw, rounded corners=3pt, fill=gray!14, text width=2.8cm,
+    minimum height=0.9cm, align=center, font=\footnotesize},
+  proc/.style={draw, rounded corners=3pt, fill=blue!8, text width=2.8cm,
+    minimum height=0.9cm, align=center, font=\footnotesize},
+  store/.style={draw, rounded corners=3pt, fill=orange!18, text width=2.8cm,
+    minimum height=1.0cm, align=center, font=\footnotesize},
+  online/.style={draw, rounded corners=3pt, fill=teal!8, text width=2.8cm,
+    minimum height=0.9cm, align=center, font=\footnotesize},
+  trigger/.style={draw, rounded corners=3pt, fill=violet!10, text width=2.8cm,
+    minimum height=0.9cm, align=center, font=\footnotesize},
+  outbox/.style={draw, rounded corners=3pt, fill=green!16, draw=green!55!black,
+    text width=2.8cm, minimum height=0.9cm, align=center, font=\footnotesize},
+  arrow/.style={->, thick},
+  darrow/.style={->, dashed, thick, gray!60},
+  lbl/.style={font=\scriptsize\bfseries, text=gray!70},
+]
+
+%% ──── Offline Phase (αριστερά) ───────────────────────────────────────────────
+\node[lbl]  at (-3.5, 1.2)  {\textsc{Φάση Ευρετηρίασης (Offline)}};
+\node[doc]  (pdfs)   at (-3.5,  0.0)  {Νομικά Κείμενα\\ΓΚΠΔ, ν.~4624/2019\\EDPB};
+\node[proc] (chunk)  at (-3.5, -1.7)  {Ιεραρχική\\Κατάτμηση\\(\emph{Clause-Boundary})};
+\node[proc] (sac)    at (-3.5, -3.4)  {Εμπλουτισμός\\Περίληψης\\(\emph{SAC})};
+\node[proc] (embed)  at (-3.5, -5.1)  {Διανυσμάτωση\\(\emph{multilingual-e5-large})};
+
+\draw[darrow] (pdfs)  -- (chunk)  node[midway, right, font=\scriptsize]{Βήμα 1};
+\draw[darrow] (chunk) -- (sac)    node[midway, right, font=\scriptsize]{Βήμα 2};
+\draw[darrow] (sac)   -- (embed)  node[midway, right, font=\scriptsize]{Βήμα 3};
+
+%% ──── ChromaDB (κέντρο) ──────────────────────────────────────────────────────
+\node[store] (chroma) at (2.0, -5.1)  {\textbf{ChromaDB}\\Βάση Διανυσμάτων};
+
+\draw[darrow] (embed) -- (chroma) node[midway, above, font=\scriptsize]{Βήμα 4--5\;\;αποθήκευση};
+
+%% ──── Online Phase (δεξιά) ───────────────────────────────────────────────────
+\node[lbl]     at (7.5, 1.2)   {\textsc{Φάση Ανάκτησης (Online)}};
+\node[trigger] (dttrig)  at (7.5,  0.0)  {Δέντρο Απόφασης\\(\emph{rag\_trigger: true})};
+\node[online]  (query)   at (7.5, -1.7)  {Δόμηση Ερωτήματος\\$rag\_query + node\_id$};
+\node[online]  (search)  at (7.5, -3.4)  {Ισορροπημένη\\Αναζήτηση ($k=5$)\\με \emph{boolean filter}};
+\node[online]  (prompt)  at (7.5, -5.1)  {Δόμηση \emph{Prompt}\\(System + Context + Query)};
+\node[online]  (llm)     at (7.5, -6.8)  {\textbf{GPT-4o}\\Παραγωγή Επεξήγησης};
+\node[outbox]  (expl)    at (7.5, -8.5)  {\textbf{LegalExplanation}\\κείμενο + παραπομπές};
+
+\draw[arrow] (dttrig) -- (query)   node[midway, right, font=\scriptsize]{Βήμα 1};
+\draw[arrow] (query)  -- (search)  node[midway, right, font=\scriptsize]{Βήμα 2};
+\draw[arrow] (search) -- (prompt)  node[midway, right, font=\scriptsize]{Βήμα 3};
+\draw[arrow] (prompt) -- (llm);
+\draw[arrow] (llm)    -- (expl)    node[midway, right, font=\scriptsize]{Βήμα 4};
+
+%% ──── ChromaDB → Online search ───────────────────────────────────────────────
+\draw[arrow] (chroma.east) -- (search.west)
+  node[midway, above, font=\scriptsize]{ανάκτηση \emph{top-k}};
+
+%% ──── Επιστροφή στο Δέντρο ───────────────────────────────────────────────────
+\draw[darrow] (expl.west) -- ++(-1.5,0) |- (dttrig.west)
+  node[near start, below, font=\scriptsize\itshape]{επιστροφή στο Δέντρο};
+
+\end{tikzpicture}%
+}
+\caption{Αρχιτεκτονική του \emph{RAG Pipeline} σε δύο φάσεις. Αριστερά: η \textbf{Φάση Ευρετηρίασης} (Offline), κατά την οποία τα νομικά κείμενα υφίστανται κατάτμηση, εμπλουτισμό και αποθήκευση στη ChromaDB. Δεξιά: η \textbf{Φάση Ανάκτησης} (Online), η οποία ενεργοποιείται αποκλειστικά κατόπιν εντολής του Δέντρου Απόφασης και επιστρέφει δομημένη νομική επεξήγηση με παραπομπές.}
+\label{fig:rag_phases}
+\end{figure}
+
+
+
+\subsection{Φάση Ευρετηρίασης (Offline Ingestion)}
+\label{subsec:ingestion}
+
+Η φάση ευρετηρίασης έχει ως στόχο τη μετατροπή των νομικών κειμένων σε δομημένα διανύσματα αναζήτησης αποθηκευμένα στη ChromaDB. Η διαδικασία αναπτύσσεται στα ακόλουθα βήματα:
+
+\paragraph{Βήμα 1 — Φόρτωση Εγγράφων.}
+Τα τρία πρωτογενή νομικά κείμενα (ΓΚΠΔ, ν.~4624/2019, Κατευθυντήριες Γραμμές ΕΣΠΔ) φορτώνονται από αρχεία PDF μέσω της βιβλιοθήκης \emph{PyMuPDF} (\emph{fitz}). Κάθε έγγραφο κατηγοριοποιείται βάσει του τύπου πηγής: \emph{gdpr}, \emph{greek\_law} ή \emph{guidance}. Η διάκριση αυτή αποτελεί θεμελιώδες μεταδεδομένο για τον μηχανισμό ισορροπημένης ανάκτησης που περιγράφεται στη συνέχεια.
+
+\paragraph{Βήμα 2 — Ιεραρχική Κατάτμηση (Hierarchical Chunking).}
+Σύμφωνα με την ανάλυση των προκλήσεων των νομικών κειμένων που παρουσιάστηκε στην ενότητα~\ref{subsec:ragIssues}, η κατάτμηση δεν πραγματοποιείται βάσει σταθερού αριθμού λεξημάτων (\emph{token-level chunking}), αλλά βάσει της φυσικής νομοθετικής δομής (\emph{clause-boundary segmentation}). Συγκεκριμένα, για τον ΓΚΠΔ και τον ν.~4624/2019, κάθε \emph{παράγραφος άρθρου} αποτελεί ανεξάρτητο τμήμα. Για τις Κατευθυντήριες Γραμμές του ΕΣΠΔ, η κατάτμηση πραγματοποιείται ανά \emph{ενότητα} (section). Με τον τρόπο αυτό, κάθε τμήμα αποτελεί μια πλήρη, αυτοτελή νομική πρόταση, αποφεύγοντας την αποκοπή στη μέση εξαιρέσεων ή παρεκκλίσεων.
+
+\paragraph{Βήμα 3 — Εμπλουτισμένη Κατάτμηση με Περίληψη (SAC).}
+Ακολουθώντας την τεχνική \emph{Summary-Augmented Chunking} (\emph{SAC}) που περιγράφηκε στην ενότητα~\ref{subsec:ragAdvanced}, κάθε τμήμα εμπλουτίζεται με συνθετική περίληψη του γονικού άρθρου (parent article summary). Αυτή η προσθήκη παρέχει στο μοντέλο ευρετηρίασης το απαραίτητο ευρύτερο νομικό πλαίσιο (global context), μειώνοντας σημαντικά το ποσοστό λανθασμένης ανάκτησης (\emph{Document-Level Retrieval Mismatch}). Το αποτέλεσμα αυτής της διαδικασίας για ένα ενδεικτικό τμήμα του ΓΚΠΔ παρουσιάζεται στο Σχήμα~\ref{lst:chunk_example}.
+
+\begin{lstlisting}[
+  language={},
+  caption={Παράδειγμα εμπλουτισμένου τμήματος (SAC chunk) για το Άρθρο 9 παρ.~1 ΓΚΠΔ},
+  label={lst:chunk_example},
+  basicstyle=\ttfamily\footnotesize,
+  frame=single,
+  breaklines=true,
+  xleftmargin=1em,
+  framexleftmargin=1em
+]
+[ARTICLE SUMMARY] Article 9 GDPR establishes the prohibition of processing
+special categories of personal data and defines the exhaustive exceptions
+under which such processing is permissible.
+
+[CHUNK] Article 9(1): Processing of personal data revealing racial or
+ethnic origin, political opinions, religious or philosophical beliefs,
+or trade union membership, and the processing of genetic data, biometric
+data for the purpose of uniquely identifying a natural person, data
+concerning health or data concerning a natural person's sex life or
+sexual orientation shall be prohibited.
+
+[METADATA]
+  doc_type:  "gdpr"
+  article:   "9"
+  paragraph: "1"
+  language:  "en"
+  node_E22:  true
+  node_E22a: true
+  node_E22b: true
+\end{lstlisting}
+
+\paragraph{Βήμα 4 — Παραγωγή Διανυσμάτων (Embedding).}
+Κάθε εμπλουτισμένο τμήμα μετατρέπεται σε διάνυσμα υψηλής διαστατικότητας μέσω του πολύγλωσσου μοντέλου \emph{multilingual-e5-large} (Microsoft/HuggingFace). Η επιλογή πολύγλωσσου μοντέλου είναι κρίσιμη, δεδομένου ότι το corpus περιλαμβάνει τόσο αγγλόγλωσσα (ΓΚΠΔ στην επίσημη αγγλική έκδοση, Κατευθυντήριες Γραμμές ΕΣΠΔ) όσο και ελληνόγλωσσα κείμενα (ν.~4624/2019). Το μοντέλο εκτελείται τοπικά μέσω της βιβλιοθήκης \emph{sentence-transformers}, χωρίς εξωτερική κλήση API, εξασφαλίζοντας μηδενικό κόστος και πλήρη ιδιωτικότητα κατά τη φάση ευρετηρίασης.
+
+\paragraph{Βήμα 5 — Αποθήκευση στη ChromaDB με Δυαδικές Σημαίες Κόμβων.}
+Τα διανύσματα αποθηκεύονται στη ChromaDB μαζί με πλήρη μεταδεδομένα. Κεντρικής σημασίας είναι ο μηχανισμός \emph{δυαδικών σημαιών κόμβων} (\emph{per-node boolean flags}): για κάθε κόμβο $n$ στον οποίο ένα τμήμα είναι σχετικό, εγγράφεται στα μεταδεδομένα το πεδίο \texttt{node\_\{n\}: True} (π.χ.\ \texttt{node\_E22: True}, \texttt{node\_E13: True}). Τα δυαδικά αυτά πεδία αποτελούν το θεμέλιο της στοχευμένης ανάκτησης: κατά την \emph{Online Phase}, κάθε αναζήτηση φιλτράρεται με συνθήκη \texttt{\{\$and: [\{node\_\{id\}: True\}, \{doc\_type: ...\}]\}}, διασφαλίζοντας ότι επιστρέφονται αποκλειστικά τμήματα επισημασμένα ως σχετικά με τον τρέχοντα κόμβο.
+
+\subsection{Φάση Ανάκτησης και Παραγωγής (Online Phase)}
+\label{subsec:retrieval_generation}
+
+Κάθε φορά που το Δέντρο Απόφασης ενεργοποιεί τον RAG Orchestrator (κόμβοι με \emph{rag\_trigger: true}), εκκινεί η Φάση Ανάκτησης και Παραγωγής, η οποία ακολουθεί την εξής ροή:
+
+\paragraph{Βήμα 1 — Δόμηση Ερωτήματος.}
+Ο RAG Orchestrator παραλαμβάνει από τον κόμβο του δέντρου: το πεδίο \emph{rag\_query} (στοχευμένη νομική ερώτηση), τον κατάλογο \emph{articles} (σχετικά άρθρα για αναφορά) και το \emph{node\_id} (ταυτότητα κόμβου για metadata filtering). Τα στοιχεία αυτά χρησιμοποιούνται για τη σύνθεση ενός στοχευμένου ερωτήματος αναζήτησης.
+
+\paragraph{Βήμα 2 — Ισορροπημένη Σημασιολογική Αναζήτηση.}
+Η ανάκτηση δεν πραγματοποιείται με ενιαίο ερώτημα, αλλά μέσω \emph{ισορροπημένης στρατηγικής} που διακρίνει δύο κατηγορίες πηγών. Εκτελούνται παράλληλα δύο φιλτραρισμένα ερωτήματα στη ChromaDB: το πρώτο ανακτά τμήματα νομοθεσίας (πεδίο \emph{doc\_type} \texttt{gdpr} ή \texttt{greek\_law}), το δεύτερο ανακτά τμήματα κατευθυντήριων οδηγιών (\emph{doc\_type} \texttt{guidance}). Αμφότερα φιλτράρονται επιπλέον με τη δυαδική σημαία \texttt{node\_\{id\}: True} για τον τρέχοντα κόμβο. Τα αποτελέσματα συγχωνεύονται διατηρώντας κατά προσέγγιση ισορροπία 50/50 μεταξύ νομοθεσίας και κατευθυντήριων γραμμών, με ανατροφοδότηση (\emph{backfill}) από την κατηγορία νομοθεσίας εάν η κατηγορία οδηγιών δεν επαρκεί. Ο συνολικός αριθμός ανακτούμενων τμημάτων ορίζεται σε $k=5$, εμπειρικά επιλεγμένο ώστε να εξισορροπεί πληρότητα και κόστος API. Η στρατηγική αυτή εξασφαλίζει ότι η παραγόμενη επεξήγηση βασίζεται τόσο σε δεσμευτικές νομοθετικές διατάξεις όσο και σε ερμηνευτικές κατευθύνσεις, αποφεύγοντας την υπερεκπροσώπηση οποιασδήποτε κατηγορίας.
+
+\paragraph{Βήμα 3 — Δόμηση Prompt.}
+Τα $k$ ανακτηθέντα τμήματα οργανώνονται σε δομημένο prompt σύμφωνα με ειδικά σχεδιασμένο πρότυπο για νομική ανάλυση ΓΚΠΔ. Το πρότυπο αποτελείται από δύο μέρη: (α) \emph{System prompt}, που ορίζει τον ρόλο του μοντέλου ως εξειδικευμένος νομικός σύμβουλος σε θέματα ΓΚΠΔ, θεσπίζει τον κανόνα αποκλειστικής βάσης στο παρεχόμενο πλαίσιο και ορίζει συγκεκριμένη δομή απάντησης τεσσάρων σταδίων, και (β) \emph{Human prompt}, που παρουσιάζει τα ανακτηθέντα νομικά αποσπάσματα ακολουθούμενα από την ερώτηση νομικής συμμόρφωσης. Το πρότυπο παρουσιάζεται στο Σχήμα~\ref{lst:prompt_template}.
+
+\begin{lstlisting}[
+  language={},
+  caption={Πρότυπο prompt για τον RAG Orchestrator (αρχείο \emph{rag/prompts.py})},
+  label={lst:prompt_template},
+  basicstyle=\ttfamily\footnotesize,
+  frame=single,
+  breaklines=true,
+  xleftmargin=1em,
+  framexleftmargin=1em
+]
+[SYSTEM]
+Eisai exeidikeuménos nomikós sýmvoulos se thémata GDPR
+kai prostasías prosopikón dedoménon sthn Elláda.
+Kanónes:
+- Vasisoý MONO sto parechómeno context.
+- Paráthetse árthro/parágrapho gia káthe ischyrismó.
+- Domé apántisis:
+    1. Apaitíseis
+    2. Proüpothéseis
+    3. Synépeies
+    4. Métra
+
+[HUMAN]
+Nomika apostásmata:
+{context}
+
+Erótisi nomikís symmorófiosis:
+{query}
+\end{lstlisting}
+
+Σημαντικό χαρακτηριστικό του προτύπου είναι η απόλυτη απλότητά του ως προς τα εισαγόμενα πεδία: τα μόνα μεταβλητά στοιχεία είναι το \texttt{\{context\}} (τα ανακτηθέντα νομικά αποσπάσματα) και το \texttt{\{query\}} (το \emph{rag\_query} του τρέχοντος κόμβου). Δεν εισάγονται πεδία από το αντικείμενο εισόδου της πράξης επεξεργασίας, καθώς η επεξήγηση αφορά αποκλειστικά τη νομική ερώτηση του κόμβου και όχι τα συγκεκριμένα δεδομένα της πράξης. Αυτή η σχεδιαστική επιλογή ελαχιστοποιεί τον κίνδυνο παραγωγής πλαστών αποτελεσμάτων, καθώς το μοντέλο δεν καλείται να συνδυάσει πληροφορίες πέραν αυτών που του παρέχονται ρητά.
+
+\paragraph{Βήμα 4 — Παραγωγή Επεξήγησης.}
+Το δομημένο prompt αποστέλλεται στο μοντέλο GPT-4o μέσω του OpenAI API. Η παραγόμενη απάντηση επιστρέφεται στο Δέντρο Απόφασης ως αντικείμενο \emph{LegalExplanation}, το οποίο περιλαμβάνει το κείμενο της επεξήγησης, τον κατάλογο των παρατιθέμενων νομικών διατάξεων και τα μεταδεδομένα των πηγών. Ο μηχανισμός αυτός εξασφαλίζει πλήρη ιχνηλασιμότητα: κάθε πρόταση της επεξήγησης μπορεί να ανατρεχθεί στο συγκεκριμένο νομικό τμήμα από το οποίο προέκυψε.
+
+\subsection{Μηχανισμός Ενεργοποίησης RAG}
+\label{subsec:rag_trigger}
+
+Η ενεργοποίηση του RAG Pipeline δεν πραγματοποιείται για κάθε κόμβο του δέντρου, αλλά ακολουθεί έναν επιλεκτικό μηχανισμό ο οποίος εξισορροπεί ποιότητα και απόδοση. Συγκεκριμένα, το πεδίο \emph{rag\_trigger} ορίζεται ως \emph{true} αποκλειστικά σε κόμβους όπου:
+
+\begin{itemize}
+    \item Το αποτέλεσμα είναι \emph{ALLOWED\_WITH\_SAFEGUARDS}, δηλαδή απαιτείται επεξήγηση των συγκεκριμένων μέτρων που πρέπει να ληφθούν.
+    \item Το αποτέλεσμα είναι \emph{NOT\_ALLOWED} λόγω σύνθετης νομικής αιτιολογίας (π.χ.\ απαγόρευση γενετικών δεδομένων για ασφαλιστικούς σκοπούς βάσει Άρθρου 23 ν.~4624/2019), όπου η απλή αναφορά στον αριθμό του άρθρου δεν επαρκεί.
+    \item Η ερώτηση αφορά εθνική παρέκκλιση (ν.~4624/2019), η οποία δεν είναι ευρέως γνωστή σε οργανισμούς χωρίς εξειδικευμένη νομική γνώση.
+\end{itemize}
+
+Κόμβοι που παράγουν απλό \emph{ALLOWED} ή \emph{NOT\_ALLOWED} με αυτονόητη αιτιολογία δεν ενεργοποιούν το RAG Pipeline. Ειδικότερα, τρεις κόμβοι φέρουν \emph{rag\_trigger: false}: ο E1 (ελέγχει αν τα δεδομένα αφορούν φυσικό πρόσωπο — η απόφαση δεν χρήζει νομικής επεξήγησης), ο E3 (ταξινομεί τα δεδομένα ως ειδικής κατηγορίας ή μη — εισαγωγικός κόμβος κατεύθυνσης) και ο E12 (ελέγχει ύπαρξη νομικής βάσης — διαγνωστικός κόμβος). Η επιλεκτική ενεργοποίηση μειώνει τον χρόνο απόκρισης και το κόστος API, διατηρώντας παράλληλα υψηλή ποιότητα επεξήγησης για τους νομικά σύνθετους κόμβους. Ο Πίνακας~\ref{tab:rag_triggers} παρουσιάζει τη κατανομή των ενεργοποιητών RAG ανά ομάδα κόμβων.
+
+\begin{table}[H]
+\centering
+\caption{Κατανομή ενεργοποιητών RAG ανά ομάδα κόμβων}
+\label{tab:rag_triggers}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\textbf{Ομάδα} & \textbf{Κόμβοι} & \textbf{Σύνολο} & \textbf{RAG Triggers} \\
+\midrule
+Πεδίο Εφαρμογής    & E1, E1a, E2, E2a                  & 4  & 3 \\
+Αρχές Επεξεργασίας & E4--E11                            & 8  & 8 \\
+Νομική Βάση        & E12--E18                          & 13 & 12 \\
+Ειδικές Κατηγορίες & E3, E22, E22a, E22b               & 4  & 3 \\
+Υποχρεώσεις        & E23--E28                           & 6  & 6 \\
+\midrule
+\textbf{Σύνολο}    &                                    & \textbf{35} & \textbf{32} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}

@@ -1,0 +1,134 @@
+\section{Αξιολόγηση Λογικής Δέντρου Απόφασης}
+\label{sec:eval_decision_tree}
+
+\subsection{Σχεδιασμός Δοκιμαστικής Σουίτας}
+
+Η δοκιμαστική σουίτα αποτελείται από \textbf{29 οριακά σενάρια} κατανεμημένα ομοιόμορφα στις πέντε ομάδες κόμβων του δέντρου: πεδίο εφαρμογής, αρχές επεξεργασίας, νομική βάση, ειδικές κατηγορίες και υποχρεώσεις υπευθύνου. Για κάθε σενάριο ορίζεται ένα σύνολο τιμών εισόδου (\emph{fixture}) και το αναμενόμενο αποτέλεσμα, το οποίο επαληθεύεται αυτοματοποιημένα.
+
+Ο Κώδικας~\ref{lst:test_fixtures} παρουσιάζει ενδεικτικά fixtures για τρία κρίσιμα σενάρια:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Ενδεικτικά fixtures δοκιμαστικής σουίτας},
+  label={lst:test_fixtures},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+# Σενάριο: ανήλικος χωρίς γονική συναίνεση (ISS service)
+child_no_parental_consent = {
+    "E1":   True,    # προσωπικά δεδομένα
+    "E1a":  False,   # όχι ανωνυμοποίηση
+    "E2":   True,    # ISS υπηρεσία
+    "E2a":  False,   # ΔΕΝ υπάρχει γονική συγκατάθεση
+    # Αναμενόμενο: NOT_ALLOWED (Άρθρο 8 ΓΚΠΔ, Άρθρο 21 ν.4624/2019)
+}
+
+# Σενάριο: ειδικές κατηγορίες δεδομένων χωρίς εξαίρεση
+special_category_no_exception = {
+    "E1":   True,
+    "E1a":  False,
+    "E2":   False,   # όχι ISS
+    "E4":   True,    # ενημέρωση υποκειμένου
+    "E12":  "consent",
+    "E14":  True, "E15": True, "E16": True,
+    "E17":  True, "E13": False,
+    "E3":   True,    # ειδικές κατηγορίες
+    "E22":  True,    # Άρθρο 9
+    "E22a": False,   # ΔΕΝ υπάρχει ρητή συγκατάθεση
+    "E22b": False,   # ΔΕΝ υπάρχει άλλη εξαίρεση
+    # Αναμενόμενο: NOT_ALLOWED (Άρθρο 9§1 ΓΚΠΔ)
+}
+
+# Σενάριο: ΕΑΠΔ απαιτείται αλλά δεν έχει εκπονηθεί
+dpia_missing = {
+    "E1":  True, "E1a": False, "E2": False,
+    "E4":  True, "E12": "legitimate_interest",
+    "E18": True, "E18a": True,
+    "E3":  False,    # όχι ειδικές κατηγορίες
+    "E23": True,     # privacy by design
+    "E24": True,     # ROPA
+    "E25": True,     # ΕΑΠΔ απαιτείται
+    "E25a": False,   # ΔΕΝ έχει ολοκληρωθεί
+    # Αναμενόμενο: ALLOWED_WITH_SAFEGUARDS (Άρθρο 35 ΓΚΠΔ)
+}
+\end{lstlisting}
+
+\subsection{Αποτελέσματα}
+
+Η εκτέλεση της δοκιμαστικής σουίτας κατέγραψε \textbf{29 επιτυχείς ελέγχους επί συνόλου 29} (ποσοστό επιτυχίας 100\%). Ο Πίνακας~\ref{tab:test_results} παρουσιάζει αναλυτικά τα αποτελέσματα.
+
+\begin{table}[H]
+\centering
+\caption{Αποτελέσματα δοκιμαστικής σουίτας Δέντρου Απόφασης (29 σενάρια)}
+\label{tab:test_results}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llll}
+\toprule
+\textbf{Σενάριο} & \textbf{Αποτέλεσμα} & \textbf{Αναμ.} & \textbf{Κατάσταση} \\
+\midrule
+\texttt{no\_personal\_data}               & ALLOWED                & ALLOWED                & PASS \\
+\texttt{fully\_anonymized}                & ALLOWED                & ALLOWED                & PASS \\
+\texttt{child\_no\_parental\_consent}     & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{lawfulness\_violation}            & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{transparency\_absent}             & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{transparency\_partial}            & ALLOWED\_WITH\_SAFEGUARDS & ALLOWED\_WITH\_SAFEGUARDS & PASS \\
+\texttt{purpose\_incompatible}            & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{minimization\_gap}                & ALLOWED\_WITH\_SAFEGUARDS & ALLOWED\_WITH\_SAFEGUARDS & PASS \\
+\texttt{security\_absent}                 & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{security\_partial}                & ALLOWED\_WITH\_SAFEGUARDS & ALLOWED\_WITH\_SAFEGUARDS & PASS \\
+\texttt{consent\_not\_free}               & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{special\_category\_no\_exception} & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{dpia\_missing}                    & ALLOWED\_WITH\_SAFEGUARDS & ALLOWED\_WITH\_SAFEGUARDS & PASS \\
+\texttt{dpo\_missing}                     & ALLOWED\_WITH\_SAFEGUARDS & ALLOWED\_WITH\_SAFEGUARDS & PASS \\
+\texttt{processor\_without\_dpa}          & ALLOWED\_WITH\_SAFEGUARDS & ALLOWED\_WITH\_SAFEGUARDS & PASS \\
+\texttt{breach\_no\_procedure}            & ALLOWED\_WITH\_SAFEGUARDS & ALLOWED\_WITH\_SAFEGUARDS & PASS \\
+\texttt{fully\_compliant}                 & ALLOWED                & ALLOWED                & PASS \\
+\texttt{legal\_obligation\_invalid}       & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{legal\_obligation\_ok}            & ALLOWED                & ALLOWED                & PASS \\
+\texttt{vital\_interest\_invalid}         & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{vital\_interest\_ok}              & ALLOWED                & ALLOWED                & PASS \\
+\texttt{public\_interest\_invalid}        & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{public\_interest\_ok}             & ALLOWED                & ALLOWED                & PASS \\
+\texttt{legitimate\_interest\_invalid}    & NOT\_ALLOWED           & NOT\_ALLOWED           & PASS \\
+\texttt{legitimate\_interest\_ok}         & ALLOWED                & ALLOWED                & PASS \\
+\texttt{sensitive\_explicit\_consent\_invalid} & NOT\_ALLOWED      & NOT\_ALLOWED           & PASS \\
+\texttt{sensitive\_explicit\_consent\_ok} & ALLOWED                & ALLOWED                & PASS \\
+\texttt{sensitive\_other\_exception\_invalid} & NOT\_ALLOWED       & NOT\_ALLOWED           & PASS \\
+\texttt{sensitive\_other\_exception\_ok}  & ALLOWED                & ALLOWED                & PASS \\
+\midrule
+\multicolumn{3}{l}{\textbf{Σύνολο}} & \textbf{29/29 (100\%)} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Κάλυψη Γράφου}
+
+Πέραν της ορθότητας αποτελεσμάτων, αξιολογήθηκε η \emph{κάλυψη γράφου} (\emph{graph coverage}): ποιο ποσοστό των κόμβων, ακμών και φύλλων του DAG ενεργοποιήθηκε κατά τη συνολική εκτέλεση της σουίτας. Ο Πίνακας~\ref{tab:coverage} παρουσιάζει τα αποτελέσματα.
+
+\begin{table}[H]
+\centering
+\caption{Κάλυψη γράφου Δέντρου Απόφασης}
+\label{tab:coverage}
+\resizebox{0.6\textwidth}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Στοιχείο} & \textbf{Καλύφθηκαν} & \textbf{Σύνολο} & \textbf{Κάλυψη} \\
+\midrule
+Κόμβοι (\emph{Nodes})  & 35 & 35 & 100{,}0\% \\
+Ακμές (\emph{Edges})   & 64 & 78 & 82{,}1\% \\
+Φύλλα (\emph{Leaves})  & 23 & 36 & 63{,}9\% \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\noindent
+Η πλήρης κάλυψη κόμβων (100\%) επιβεβαιώνει ότι κανένας κόμβος του δέντρου δεν παρέμεινε αδοκίμαστος. Η κάλυψη ακμών (82{,}1\%) αντικατοπτρίζει ότι ορισμένοι συνδυασμοί μεταβάσεων απαιτούν εκτεταμένα συνδυαστικά σενάρια για να ενεργοποιηθούν, γεγονός αναμενόμενο σε DAG με 35 κόμβους και 78 ακμές. Η κάλυψη φύλλων (63{,}9\%) υποδεικνύει ότι αρκετά φύλλα-αποτελέσματα \texttt{ALLOWED\_WITH\_SAFEGUARDS} διαφορετικής αιτιολογίας δεν καλύφθηκαν από τα 29 σενάρια· αυτό αποτελεί ανοιχτό σημείο επέκτασης της σουίτας σε μελλοντική έκδοση.
+
+\subsection{Σχολιασμός Κρίσιμων Σεναρίων}
+
+Τρία σενάρια παρουσιάζουν ιδιαίτερο νομικό ενδιαφέρον. Το σενάριο \texttt{child\_no\_parental\_consent} επαληθεύει την εφαρμογή της ελληνικής εθνικής παρέκκλισης του άρθρου~21 ν.~4624/2019: το σύστημα εφαρμόζει ορθά το κατώφλι των 15 ετών (και όχι των 16 που ορίζει ο ΓΚΠΔ ως προεπιλογή), επιστρέφοντας \texttt{NOT\_ALLOWED} για ISS υπηρεσίες χωρίς γονική συγκατάθεση. Το σενάριο \texttt{special\_category\_no\_exception} επαληθεύει την αυστηρή λογική του άρθρου~9 ΓΚΠΔ: η απουσία τόσο ρητής συγκατάθεσης όσο και εξαίρεσης οδηγεί αναλλοίωτα σε \texttt{NOT\_ALLOWED}. Τέλος, τα σενάρια \texttt{dpia\_missing} και \texttt{dpo\_missing} επαληθεύουν ότι οι ελλείψεις στις υποχρεώσεις υπευθύνου αντιμετωπίζονται ως \texttt{ALLOWED\_WITH\_SAFEGUARDS} (και όχι \texttt{NOT\_ALLOWED}), αντανακλώντας τη νομική πραγματικότητα: οι υποχρεώσεις αυτές δεν απαγορεύουν την επεξεργασία αλλά απαιτούν διορθωτικές ενέργειες.

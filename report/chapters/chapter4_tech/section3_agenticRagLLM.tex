@@ -1,0 +1,74 @@
+\section{Πρακτορικό \emph{RAG} και Γλωσσικά Μοντέλα}
+\label{sec:tech_agenticRagLLM}
+
+Η απλή ανάκτηση νομικής πληροφορίας δεν αρκεί για την εξαγωγή αξιόπιστων αποφάσεων συμμόρφωσης. Για την ανάλυση πολύπλοκων νομοθετημάτων απαιτείται η υιοθέτηση υβριδικών αρχιτεκτονικών που συνδυάζουν τη συμβολική λογική με τα σύγχρονα παραγωγικά μοντέλα.
+
+\subsection{Οι Περιορισμοί των Γλωσσικών Μοντέλων}
+Τα Μεγάλα Γλωσσικά Μοντέλα (\emph{LLMs}) διαθέτουν εξαιρετικές ικανότητες σύνθεσης φυσικής γλώσσας. Ωστόσο, η εγγενώς πιθανολογική φύση τους τα καθιστά επικίνδυνα σε περιβάλλοντα υψηλού ρίσκου. Τα μοντέλα αυτά συχνά παράγουν πλαστά αποτελέσματα, επινοώντας πειστικά μεν, αλλά νομικά ανύπαρκτα γεγονότα, κανόνες ή ακόμη και δικαστικές αποφάσεις. Πρόσφατοι ανεξάρτητοι έλεγχοι σε κορυφαία εμπορικά εργαλεία νομικής έρευνας ΤΝ απέδειξαν ότι τα ποσοστά πλαστών αποτελεσμάτων κυμαίνονται ενίοτε μεταξύ 17\% και 33\%, καθιστώντας την αδιαμεσολάβητη χρήση τους απαγορευτική για την κανονιστική συμμόρφωση.
+
+\subsection{Η Μετάβαση στο Πρακτορικό \emph{RAG}}
+Για την αντιμετώπιση αυτής της αβεβαιότητας, τα σύγχρονα συστήματα μεταβαίνουν από τις στατικές ροές στην αρχιτεκτονική του Πρακτορικού \emph{RAG} (\emph{Agentic RAG}). Σε αντίθεση με το προκαθορισμένο \emph{RAG}, όπου η ανάκτηση και η παραγωγή ακολουθούν μια άκαμπτη γραμμική πορεία, στο \emph{Agentic RAG} το γλωσσικό μοντέλο λειτουργεί ως ένας ενεργός «πράκτορας» (\emph{agent}). Το μοντέλο αναλύει το ερώτημα, εντοπίζει τα γνωστικά του κενά, διαμορφώνει στρατηγικές αναζήτησης και αποφασίζει αυτόνομα ποια εργαλεία (αναζήτηση σε βάσεις δεδομένων, εκτέλεση κώδικα) πρέπει να χρησιμοποιήσει για να απαντήσει.
+
+\subsection{Νευρο-Συμβολική Ολοκλήρωση}
+Το επιστέγασμα της αρχιτεκτονικής του προτεινόμενου συστήματος είναι η Νευρο-Συμβολική Τεχνητή Νοημοσύνη (\emph{Neuro-Symbolic AI}). Η προσέγγιση αυτή συνενώνει τον ντετερμινισμό των Δέντρων Απόφασης (Συμβολικό AI) με την ευελιξία των \emph{LLMs} (Νευρωνικό AI). Τα δέντρα απόφασης ενσωματώνονται στο σύστημα ως «υπολογίσιμοι χρησμοί» (\emph{callable oracles}).
+
+Όταν ο χρήστης εισάγει τα δεδομένα της επεξεργασίας, το σύστημα δεν ζητά από το \emph{LLM} να «μαντέψει» αν η πράξη είναι νόμιμη. Αντιθέτως, η απόφαση λαμβάνεται από το αυστηρό, δομημένο γράφημα του δέντρου. Μόλις ληφθεί η απόφαση, ο αλγόριθμος την προωθεί ως αδιαμφισβήτητο δεδομένο στο \emph{Agentic RAG}, το οποίο με τη σειρά του ανασύρει τα σχετικά άρθρα του νόμου και συντάσσει μια κατανοητή νομική αναφορά. Αυτή η αρχιτεκτονική προσφέρει πλήρη δομική ιχνηλασιμότητα (\emph{structural auditability}) στις νομικές αποφάσεις και μειώνει το υπολογιστικό κόστος συμμόρφωσης σημαντικά. Η συνολική αρχιτεκτονική απεικονίζεται στο Σχήμα~\ref{fig:neuro_symbolic_arch}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small, >=stealth,
+  node distance=1.0cm and 1.5cm,
+  input/.style={draw, rounded corners=4pt, fill=gray!12, text width=2.5cm,
+    minimum height=1.1cm, align=center, font=\footnotesize},
+  dtree/.style={draw, rounded corners=4pt, fill=blue!18, text width=2.8cm,
+    minimum height=1.1cm, align=center, font=\footnotesize\bfseries},
+  verdict/.style={draw, rounded corners=4pt, fill=yellow!30, draw=orange!70!black,
+    text width=2.6cm, minimum height=1.1cm, align=center, font=\footnotesize},
+  ragbox/.style={draw, rounded corners=4pt, fill=purple!12, text width=2.5cm,
+    minimum height=1.1cm, align=center, font=\footnotesize},
+  llmbox/.style={draw, rounded corners=4pt, fill=blue!8, text width=2.5cm,
+    minimum height=1.1cm, align=center, font=\footnotesize},
+  report/.style={draw, rounded corners=4pt, fill=green!20, draw=green!60!black,
+    text width=2.5cm, minimum height=1.1cm, align=center, font=\footnotesize},
+  store/.style={draw, rounded corners=4pt, fill=orange!18, text width=2.4cm,
+    minimum height=1.0cm, align=center, font=\footnotesize},
+  arrow/.style={->, thick},
+  darrow/.style={->, dashed, gray!60, thick}
+]
+
+%% ── Κύρια ροή ────────────────────────────────────────────────────────────────
+\node[input]   (user)    {Δεδομένα\\Επεξεργασίας};
+\node[dtree,   right=1.6cm of user]    (dt)      {Δέντρο\\Απόφασης\\(Ε1–Ε28)};
+\node[verdict, right=1.6cm of dt]      (verdict) {\emph{ALLOWED}\\/ \emph{NOT ALLOWED}\\/ \emph{SAFEGUARDS}};
+\node[ragbox,  right=1.6cm of verdict] (arag)    {Πρακτορικό\\\emph{RAG}};
+\node[llmbox,  right=1.6cm of arag]    (llm)     {\emph{LLM}\\Παραγωγή};
+\node[report,  right=1.6cm of llm]     (report)  {Νομική\\Αναφορά};
+
+\draw[arrow] (user)    -- (dt);
+\draw[arrow] (dt)      -- (verdict) node[midway, above, font=\scriptsize] {ντετερμινιστικά};
+\draw[arrow] (verdict) -- (arag)    node[midway, above, font=\scriptsize] {\emph{oracle}};
+\draw[arrow] (arag)    -- (llm);
+\draw[arrow] (llm)     -- (report);
+
+%% ── Βάση νόμων → Agentic RAG ─────────────────────────────────────────────────
+\node[store, above=1.3cm of arag] (legaldb) {Βάση Νόμων\\(\emph{Vector DB})};
+\draw[darrow] (legaldb) -- (arag) node[midway, right, font=\scriptsize] {ανάκτηση};
+
+%% ── Brace annotations ────────────────────────────────────────────────────────
+\draw[decorate, decoration={brace, amplitude=7pt, mirror}, thick, blue!50]
+  ([yshift=-0.7cm]user.south west) -- ([yshift=-0.7cm]verdict.south east)
+  node[midway, below=9pt, font=\scriptsize\itshape, blue!70]
+  {Συμβολικό AI — ντετερμινιστική νομική κρίση};
+
+\draw[decorate, decoration={brace, amplitude=7pt, mirror}, thick, purple!50]
+  ([yshift=-0.7cm]arag.south west) -- ([yshift=-0.7cm]report.south east)
+  node[midway, below=9pt, font=\scriptsize\itshape, purple!70]
+  {Νευρωνικό AI — παραγωγή εξήγησης};
+
+\end{tikzpicture}%
+}
+\caption{Νευρο-Συμβολική αρχιτεκτονική του προτεινόμενου συστήματος. Το Δέντρο Απόφασης λειτουργεί ως ντετερμινιστικός «χρησμός» (\emph{callable oracle}) και τροφοδοτεί το Πρακτορικό \emph{RAG} με αδιαμφισβήτητο νομικό αποτέλεσμα, εξαλείφοντας τον κίνδυνο πλαστών αποτελεσμάτων στο κρίσιμο στάδιο λήψης απόφασης.}
+\label{fig:neuro_symbolic_arch}
+\end{figure}

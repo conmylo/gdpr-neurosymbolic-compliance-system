@@ -1,0 +1,341 @@
+\section{Μηχανή Δέντρου Απόφασης και RAG Pipeline}
+\label{sec:backend}
+
+Η λογική του συστήματος κατανέμεται σε δύο συνεργαζόμενα υποσυστήματα: τη Μηχανή Δέντρου Απόφασης (\texttt{engine.py}) και το RAG Pipeline (\texttt{rag/pipeline.py}). Τα δύο αυτά υποσυστήματα ενσωματώνουν τα μοντέλα δεδομένων που ορίζονται στο \texttt{models.py} και καλούνται απευθείας από τη \emph{Streamlit} εφαρμογή εντός της ίδιας Python διεργασίας.
+
+\subsection{Μοντέλα Δεδομένων}
+
+Η δομή εισόδου και εξόδου του συστήματος ορίζεται μέσω Python dataclasses στο \texttt{models.py}. Η επιλογή dataclasses έναντι Pydantic BaseModel εξαλείφει μια εξάρτηση και είναι απολύτως επαρκής για εσωτερική χρήση εντός μιας Python διεργασίας, όπου δεν απαιτείται αυτόματη σειριοποίηση HTTP payload.
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Μοντέλα δεδομένων (\texttt{models.py})},
+  label={lst:models},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+from dataclasses import dataclass, field
+from typing import Literal
+
+@dataclass
+class AuditEntry:
+    """Αποτύπωση μιας απόφασης κατά τη διάσχιση."""
+    node_id:  str
+    question: str
+    answer:   str | bool   # τιμή επιλεχθείσας option
+
+@dataclass
+class LegalExplanation:
+    """Νομική επεξήγηση παραγόμενη από το RAG Pipeline."""
+    node_id:            str
+    text:               str
+    articles:           list[str]
+    sources:            list[str]
+    source_confidences: list[float] = field(default_factory=list)
+
+@dataclass
+class ComplianceResult:
+    """Αποτέλεσμα πλήρους αξιολόγησης."""
+    result:       Literal["ALLOWED", "NOT_ALLOWED",
+                          "ALLOWED_WITH_SAFEGUARDS"]
+    reason:       str
+    articles:     list[str]
+    audit_trail:  list[AuditEntry]        = field(default_factory=list)
+    explanations: list[LegalExplanation] = field(default_factory=list)
+    report_id:    str = ""
+
+@dataclass
+class ComplianceSummary:
+    """Αφηγηματική σύνοψη αξιολόγησης (παράγεται από app.py)."""
+    overall_result:      Literal["ALLOWED", "NOT_ALLOWED",
+                                 "ALLOWED_WITH_SAFEGUARDS"]
+    compliant_areas:     list[str]
+    non_compliant_areas: list[str]
+    conditional_areas:   list[str]
+    critical_gaps:       list[str]
+    recommended_actions: list[str]
+    primary_articles:    list[str]
+    assessment_depth:    str   = "basic"
+    confidence_level:    float = 0.0
+    generated_explanation: str = ""
+\end{lstlisting}
+
+\noindent
+Η κλάση \texttt{ComplianceSummary} (γραμμές 27--38) διαφέρει από το \texttt{ComplianceResult}: ενώ το δεύτερο εκπροσωπεί το άμεσο αποτέλεσμα του δέντρου, το πρώτο αποτελεί αφηγηματική σύνοψη που παράγεται από τη διεπαφή χρήστη (\texttt{app.py}) αξιοποιώντας τα πεδία \texttt{compliant\_areas}, \texttt{non\_compliant\_areas} και \texttt{recommended\_actions} για εκτυπώσιμη αναφορά.
+
+\subsection{Μηχανή Δέντρου Απόφασης}
+
+Η κλάση \texttt{DecisionTreeEngine} υλοποιεί τον αλγόριθμο διάσχισης που σχεδιάστηκε στην ενότητα~\ref{subsec:traversal_algo}. Σε αντίθεση με υλοποιήσεις που αντιστοιχούν κάθε κόμβο σε δυαδική συνθήκη (Ναι/Όχι), το παρόν σύστημα χρησιμοποιεί λίστα επιλογών (\emph{options list}) ανά κόμβο, επιτρέποντας πολύτιμες τιμές απάντησης και δυναμική αλυσίδα μεταβάσεων.
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Κλάση \texttt{DecisionTreeEngine} --- αλγόριθμος διάσχισης
+           (\texttt{engine.py})},
+  label={lst:engine},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+import yaml, uuid
+from models import (ComplianceResult, AuditEntry,
+                    LegalExplanation)
+
+class DecisionTreeEngine:
+    def __init__(self, yaml_path: str, rag=None):
+        with open(yaml_path, encoding="utf-8") as f:
+            self.tree: dict = yaml.safe_load(f)
+        self.rag = rag   # RAGPipeline | None
+
+    # --- Δημόσιες μέθοδοι αξιολόγησης ----------------------------
+
+    def evaluate(self, activity) -> ComplianceResult:
+        """Πλήρης αξιολόγηση: απαιτεί απαντήσεις σε όλους τους
+        κόμβους της διαδρομής."""
+        self._audit: list[AuditEntry]           = []
+        self._explanations: list[LegalExplanation] = []
+        return self._traverse(self._to_dict(activity), "E1",
+                              partial=False)
+
+    def evaluate_deterministic(self, activity):
+        """Μερική αξιολόγηση: επιστρέφει αποτέλεσμα μόνο αν όλες
+        οι απαραίτητες απαντήσεις είναι διαθέσιμες, αλλιώς None."""
+        self._audit                = []
+        self._explanations         = []
+        return self._traverse(self._to_dict(activity), "E1",
+                              partial=True)
+
+    # --- Εσωτερικός αλγόριθμος διάσχισης -------------------------
+
+    def _traverse(self, data: dict, node_id: str,
+                  partial: bool = False):
+        node = self.tree[node_id]
+
+        # Φύλλο-κόμβος: επιστρέφει άμεσα αποτέλεσμα
+        if "result" in node:
+            return self._build_result(node)
+
+        answer = self._condition(node_id, data, partial=partial)
+        if answer is None:
+            return None   # απάντηση απούσα σε partial mode
+
+        option = self._find_option(node, answer)
+        if option is None:
+            return None
+
+        self._audit.append(AuditEntry(
+            node_id=node_id,
+            question=node["question"],
+            answer=option.get("label", str(answer))
+        ))
+
+        # sets: μηχανισμός ορισμού παράγωγων τιμών στο data dict
+        for key, value in option.get("sets", {}).items():
+            data[key] = value
+
+        next_spec = option.get("next")
+        next_node = self._resolve_next(next_spec, data)
+
+        # Inline αποτέλεσμα: ενεργοποίηση RAG αν rag_trigger: true
+        if isinstance(next_node, dict) and "result" in next_node:
+            if self.rag and node.get("rag_trigger"):
+                try:
+                    self._explanations.append(
+                        self.rag.retrieve_and_generate(
+                            query=node.get("rag_query", node["question"]),
+                            node_id=node_id
+                        )
+                    )
+                except Exception:
+                    pass
+            return self._build_result(next_node)
+
+        if isinstance(next_node, str):
+            return self._traverse(data, next_node, partial=partial)
+
+        return None
+\end{lstlisting}
+
+\noindent
+Τρία στοιχεία της υλοποίησης χρήζουν ιδιαίτερης σημείωσης. Πρώτον, η \texttt{evaluate\_deterministic()} (γραμμές 23--27) επιτρέπει στη \emph{Streamlit} εφαρμογή να ελέγχει μετά από κάθε απάντηση αν το δέντρο μπορεί ήδη να ολοκληρωθεί, επιτυγχάνοντας έτσι \emph{πρώιμο τερματισμό} χωρίς να ζητηθούν περιττές ερωτήσεις. Δεύτερον, ο μηχανισμός \texttt{sets} (γραμμές 47--48) επιτρέπει σε μια επιλογή να θέτει παράγωγες τιμές στο λεξικό δεδομένων, ώστε μεταγενέστεροι κόμβοι να λαμβάνουν αποφάσεις βάσει ήδη γνωστών πληροφοριών (π.χ. ο κόμβος E3 θέτει \texttt{is\_sensitive: true} όταν ανιχνεύονται ευαίσθητα δεδομένα). Τρίτον, το RAG ενεργοποιείται \emph{αποκλειστικά} όταν το \texttt{next} οδηγεί σε inline αποτέλεσμα (γραμμές 55--63), και μόνο αν ο κόμβος φέρει \texttt{rag\_trigger: true} στο YAML.
+
+Ο Κώδικας~\ref{lst:engine_helpers} παρουσιάζει τις βοηθητικές μεθόδους:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Βοηθητικές μέθοδοι \texttt{DecisionTreeEngine}
+           (\texttt{engine.py})},
+  label={lst:engine_helpers},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+    def _condition(self, node_id: str, d: dict,
+                   partial: bool = False):
+        """Αναζητά την απάντηση για τον κόμβο node_id στο d.
+        Επιστρέφει None αν απούσα (partial mode)."""
+        if node_id not in d:
+            return None
+        return d[node_id]
+
+    def _find_option(self, node: dict, answer_value):
+        """Εντοπίζει την επιλογή που αντιστοιχεί στην τιμή answer."""
+        for option in node.get("options", []):
+            if option.get("value") == answer_value:
+                return option
+        return None
+
+    def _resolve_next(self, next_spec, data: dict):
+        """Επιλύει το πεδίο next: string | conditions dict."""
+        if isinstance(next_spec, str):
+            return next_spec
+        if isinstance(next_spec, dict):
+            if "conditions" in next_spec:
+                for cond in next_spec["conditions"]:
+                    if "if_node" in cond:
+                        if data.get(cond["if_node"]) == cond.get("equals"):
+                            return cond.get("then")
+                    if "else" in cond:
+                        return cond.get("else")
+            return next_spec   # inline result dict
+        return None
+
+    def _to_dict(self, activity) -> dict:
+        import dataclasses
+        if dataclasses.is_dataclass(activity):
+            return dataclasses.asdict(activity)
+        return dict(activity) if activity else {}
+
+    def _build_result(self, leaf: dict) -> ComplianceResult:
+        return ComplianceResult(
+            result=leaf["result"],
+            reason=leaf.get("reason", ""),
+            articles=leaf.get("articles", []),
+            audit_trail=self._audit.copy(),
+            explanations=self._explanations.copy(),
+            report_id=str(uuid.uuid4())
+        )
+\end{lstlisting}
+
+\noindent
+Η μέθοδος \texttt{\_condition()} (γραμμές 1--7) είναι εσκεμμένα απλή: απλώς ελέγχει αν το κλειδί \texttt{node\_id} υπάρχει στο λεξικό απαντήσεων και επιστρέφει την τιμή του. Αυτή η απλότητα αντικατοπτρίζει μια θεμελιώδη αρχιτεκτονική επιλογή: η νομική λογική βρίσκεται στο YAML (μεταβάσεις, συνθήκες, τιμές επιλογών), όχι στον κώδικα του engine. Η μέθοδος \texttt{\_resolve\_next()} (γραμμές 17--27) διαχειρίζεται δύο τύπους μεταβάσεων: απλή συμβολοσειρά (μετάβαση σε άλλο κόμβο) ή λεξικό \texttt{conditions} (υπό συνθήκη μετάβαση βάσει τιμών που έθεσε το \texttt{sets}).
+
+\subsection{RAG Pipeline}
+
+Η κλάση \texttt{RAGPipeline} ενορχηστρώνει την ανάκτηση νομικών τμημάτων από τη \emph{ChromaDB} και την παραγωγή επεξήγησης μέσω \emph{GPT-4o}. Κεντρικό χαρακτηριστικό είναι η \emph{ισορροπημένη στρατηγική ανάκτησης} 50/50 μεταξύ νομοθεσίας και κατευθυντήριων γραμμών:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Κλάση \texttt{RAGPipeline} --- ισορροπημένη ανάκτηση
+           (\texttt{rag/pipeline.py})},
+  label={lst:rag_pipeline},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+import chromadb
+from langchain_openai import ChatOpenAI
+from langchain.prompts import ChatPromptTemplate
+from sentence_transformers import SentenceTransformer
+from models import LegalExplanation
+import config
+from rag.prompts import LEGAL_SYSTEM_PROMPT, LEGAL_HUMAN_PROMPT
+
+class RAGPipeline:
+    def __init__(self):
+        self.embedder  = SentenceTransformer(config.EMBEDDING_MODEL)
+        client         = chromadb.PersistentClient(
+                             path=config.CHROMA_PERSIST_DIR)
+        self.collection = client.get_collection(config.CHROMA_COLLECTION)
+        self.llm = ChatOpenAI(
+            model=config.OPENAI_MODEL,
+            temperature=config.OPENAI_TEMPERATURE,
+            api_key=config.OPENAI_API_KEY
+        )
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", LEGAL_SYSTEM_PROMPT),
+            ("human",  LEGAL_HUMAN_PROMPT),
+        ])
+        self.chain = prompt | self.llm
+
+    def retrieve(self, query: str, node_id: str, k: int | None = None):
+        """Ισορροπημένη ανάκτηση 50/50: νομοθεσία + κατευθυντήριες."""
+        k = k or config.RETRIEVAL_K
+        half = max(1, k // 2)
+        node_flag = {f"node_{node_id}": True}
+
+        def _q(where_filter, n):
+            qv = self.embedder.encode([query])[0].tolist()
+            res = self.collection.query(
+                query_embeddings=[qv],
+                n_results=n,
+                where=where_filter
+            )
+            return res["documents"][0], res["metadatas"][0], \
+                   res["distances"][0]
+
+        # Νομοθεσία (ΓΚΠΔ + ν. 4624/2019)
+        leg_docs, leg_meta, leg_dist = _q(
+            {"$and": [node_flag,
+                      {"doc_type": {"$in": ["gdpr", "greek_law"]}}]},
+            half
+        )
+        # Κατευθυντήριες γραμμές ΕΣΠΔ
+        gui_docs, gui_meta, gui_dist = _q(
+            {"$and": [node_flag, {"doc_type": "guidance"}]},
+            half
+        )
+
+        # Backfill αν μια κατηγορία έχει λιγότερα αποτελέσματα
+        all_docs  = leg_docs  + gui_docs
+        all_meta  = leg_meta  + gui_meta
+        all_dists = leg_dist  + gui_dist
+
+        return all_docs, all_meta, [
+            round((1.0 - d) * 100, 1) for d in all_dists
+        ]
+
+    def retrieve_and_generate(
+        self, query: str, node_id: str
+    ) -> LegalExplanation:
+        docs, metas, confidences = self.retrieve(query, node_id)
+
+        context_parts, sources, articles = [], [], []
+        for doc, meta in zip(docs, metas):
+            citation = (f"{meta['source']} "
+                        f"Αρ. {meta['article']}§{meta['paragraph']}")
+            context_parts.append(f"{citation}:\n{doc}")
+            sources.append(citation)
+            if meta.get("article") not in articles:
+                articles.append(meta["article"])
+
+        context = "\n\n---\n\n".join(context_parts)
+        response = self.chain.invoke({"context": context, "query": query})
+
+        return LegalExplanation(
+            node_id=node_id,
+            text=response.content,
+            articles=articles,
+            sources=sources,
+            source_confidences=confidences
+        )
+\end{lstlisting}
+
+\noindent
+Οι γραμμές~35--52 υλοποιούν τη στρατηγική ισορροπημένης ανάκτησης: δύο ξεχωριστά ερωτήματα στη \emph{ChromaDB} --- ένα για νομοθεσία, ένα για κατευθυντήριες γραμμές --- με φίλτρο \texttt{node\_flag} που περιορίζει τα αποτελέσματα αποκλειστικά στα τμήματα που αφορούν τον ενεργό κόμβο. Το πεδίο \texttt{source\_confidences} (γραμμή~55) αποθηκεύει τη βαθμολογία εμπιστοσύνης κάθε ανακτηθέντος τμήματος, υπολογισμένη ως \(1 - d\) όπου \(d\) η κοσινική απόσταση, και εμφανίζεται στη διεπαφή χρήστη.

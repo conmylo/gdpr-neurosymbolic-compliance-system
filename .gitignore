@@ -19,7 +19,7 @@ env/
 ENV/
 
 # --- Generated RAG index (rebuild with: python rag/ingestion.py) ---
-chroma_db/
+code/chroma_db/
 
 # --- Generated evaluation reports ---
 evaluation_report.json

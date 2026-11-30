@@ -1,0 +1,98 @@
+\chapter{Τα Νομικά Ζητήματα του Συστήματος - Οι κόμβοι του Δέντρου Απόφασης}
+\label{chapter:decisionTreeNodes}
+
+Έχοντας θέσει το γενικό θεωρητικό και κανονιστικό πλαίσιο στο προηγούμενο κεφάλαιο, το παρόν κεφάλαιο αναλαμβάνει το κρίσιμο έργο της εξειδίκευσης και της «αλγοριθμικής μετάφρασης» των νομικών κανόνων. Εδώ, το δίκαιο προστασίας προσωπικών δεδομένων αποδομείται σε διακριτά νομικά ζητήματα, τα οποία ταυτίζονται απόλυτα με τους λογικούς κόμβους (decision nodes) του προτεινόμενου συστήματος ελέγχου συμμόρφωσης. Η διάρθρωση του κεφαλαίου ακολουθεί πιστά τη δομή του ίδιου του ΓΚΠΔ \cite{gdpr2016}, εξασφαλίζοντας απόλυτη συνεκτικότητα μεταξύ της ακαδημαϊκής θεωρίας και της αρχιτεκτονικής του λογισμικού.
+
+Κάθε υποκεφάλαιο αναλύει τις αντίστοιχες νομικές προϋποθέσεις και εξηγεί πώς αυτές διαμορφώνουν τους αυστηρούς, ντετερμινιστικούς κανόνες ελέγχου (Κόμβοι Ε1 έως Ε28). Με τον τρόπο αυτό, ο νόμος καθίσταται εκτελέσιμος (\emph{executable law}), αποτρέποντας την παραγωγή πλαστών ή αβάσιμων αποτελεσμάτων από το επίπεδο RAG, και παρέχοντας στον υπεύθυνο επεξεργασίας έγκυρη και τεκμηριωμένη καθοδήγηση.
+
+Για την εποπτική κατανόηση της συνολικής αρχιτεκτονικής, το Σχήμα~\ref{fig:decision_tree_overview} αποτυπώνει διαγραμματικά τη ροή του δέντρου απόφασης, οργανώνοντας τους 28 κόμβους στις πέντε θεματικές ενότητες που αναλύονται στα επόμενα υποκεφάλαια.
+
+\begin{sidewaysfigure}[p]
+\centering
+\vspace{1.2cm}
+\resizebox{\dimexpr\textheight-1cm\relax}{!}{%
+\begin{tikzpicture}[
+  font=\small,
+  >=stealth,
+  node distance=0.6cm and 1.0cm,
+  phase/.style={
+    draw, rounded corners=6pt, fill=blue!10, text width=3.0cm,
+    minimum height=1.2cm, align=center, font=\small\bfseries
+  },
+  outcome/.style={
+    draw, rounded corners=4pt, minimum width=2.6cm,
+    minimum height=0.7cm, align=center, font=\footnotesize
+  },
+  allowed/.style={outcome, fill=green!20, draw=green!60!black},
+  notallowed/.style={outcome, fill=red!20, draw=red!60!black},
+  safeguards/.style={outcome, fill=yellow!30, draw=orange!70!black},
+  arrow/.style={->, thick},
+  dasharrow/.style={->, dashed, gray}
+]
+
+%% ── Phase boxes ──────────────────────────────────────────────────────────────
+\node[phase] (P1) {Πεδίο\\Εφαρμογής\\(Ε1–Ε2)};
+\node[phase, right=1.4cm of P1] (P2) {Σήμανση\\Ευαισθησίας\\(Ε3)};
+\node[phase, right=1.4cm of P2] (P3) {Αρχές\\Επεξεργασίας\\(Ε4–Ε11)};
+\node[phase, right=1.4cm of P3] (P4) {Νομική\\Βάση\\(Ε12–Ε18ε)};
+\node[phase, right=1.4cm of P4] (P5) {Υποχρεώσεις\\Υπευθύνου\\(Ε23–Ε28)};
+
+%% ── Main flow arrows ─────────────────────────────────────────────────────────
+\draw[arrow] (P1) -- (P2);
+\draw[arrow] (P2) -- (P3);
+\draw[arrow] (P3) -- (P4);
+\draw[arrow] (P4) -- (P5);
+
+%% ── Special categories branch from P2 ───────────────────────────────────────
+\node[phase, below=1.2cm of P3, fill=purple!10, text width=3.0cm] (P_sc)
+  {Ειδικές\\Κατηγορίες\\(Ε22–Ε22β)};
+\draw[arrow] (P2.south) -- ++(0,-0.5) -| (P_sc.north)
+  node[midway, above, font=\scriptsize, text=purple] {\texttt{is\_sensitive=true}};
+\draw[arrow] (P_sc.east) -- ++(0.5,0) |- (P5.south);
+
+%% ── Outcome nodes ────────────────────────────────────────────────────────────
+%% NOT ALLOWED exits (below each phase)
+\node[notallowed, below=1.8cm of P1] (NA1) {\textbf{NOT ALLOWED}\\(Κλ.~1, 4, 7)};
+\node[notallowed, below=3.6cm of P_sc] (NA_sc) {\textbf{NOT ALLOWED}\\(Κλ.~54, 57, 58)};
+\node[notallowed, below=1.8cm of P3] (NA3) {\textbf{NOT ALLOWED}\\(Κλ.~13–27)};
+\node[notallowed, below=1.8cm of P4] (NA4) {\textbf{NOT ALLOWED}\\(Κλ.~28–53)};
+\node[notallowed, below=1.8cm of P5] (NA5) {\textbf{NOT ALLOWED}\\(Κλ.~64, 66)};
+
+\draw[arrow, red!70!black] (P1.south) -- (NA1.north)
+  node[midway, right, font=\scriptsize] {ΟΧΙ};
+\draw[arrow, red!70!black] (P_sc.south) -- (NA_sc.north)
+  node[midway, right, font=\scriptsize] {ΟΧΙ};
+\draw[arrow, red!70!black] (P3.south) -- (NA3.north)
+  node[midway, right, font=\scriptsize] {ΟΧΙ};
+\draw[arrow, red!70!black] (P4.south) -- (NA4.north)
+  node[midway, right, font=\scriptsize] {ΟΧΙ};
+\draw[arrow, red!70!black] (P5.south) -- (NA5.north)
+  node[midway, right, font=\scriptsize] {ΟΧΙ};
+
+%% ── SAFEGUARDS exits ─────────────────────────────────────────────────────────
+\node[safeguards, above=1.0cm of P3] (SG3) {\textbf{SAFEGUARDS}\\(Κλ.~14, 20, 23)};
+\node[safeguards, above=1.0cm of P5] (SG5) {\textbf{SAFEGUARDS}\\(Κλ.~60, 68)};
+\draw[arrow, orange!80!black] (P3.north) -- (SG3.south)
+  node[midway, right, font=\scriptsize] {μερικώς};
+\draw[arrow, orange!80!black] (P5.north) -- (SG5.south)
+  node[midway, right, font=\scriptsize] {μερικώς};
+
+%% ── Final ALLOWED ────────────────────────────────────────────────────────────
+\node[allowed, right=1.4cm of P5] (ALLOWED)
+  {\textbf{ALLOWED}\\(Κλ.~71)};
+\draw[arrow, green!60!black, line width=1.2pt] (P5.east) -- (ALLOWED.west)
+  node[midway, above, font=\scriptsize] {ΝΑΙ};
+
+\end{tikzpicture}%
+}% end resizebox
+\vspace{0.6cm}
+\captionsetup{width=\dimexpr\textheight-2cm\relax}\caption{Εποπτική απεικόνιση της ροής του δέντρου απόφασης (Κόμβοι Ε1–Ε28). Η επεξεργασία διέρχεται διαδοχικά από τις πέντε θεματικές ενότητες· κάθε φάση μπορεί να τερματίσει τη ροή (\emph{NOT ALLOWED}), να απαιτήσει πρόσθετες εγγυήσεις (\emph{ALLOWED WITH SAFEGUARDS}), ή να την προωθήσει στην επόμενη ενότητα.}
+\label{fig:decision_tree_overview}
+\end{sidewaysfigure}
+
+\clearpage
+\input{./chapters/chapter3_decisionTreeNodes/section1_applicationField.tex}
+\input{./chapters/chapter3_decisionTreeNodes/section2_basicConceptsAndPrinciples.tex}
+\input{./chapters/chapter3_decisionTreeNodes/section3_consentAndOtherBasis.tex}
+\input{./chapters/chapter3_decisionTreeNodes/section4_specialCategories.tex}
+\input{./chapters/chapter3_decisionTreeNodes/section5_obligationsOfProcessor.tex}

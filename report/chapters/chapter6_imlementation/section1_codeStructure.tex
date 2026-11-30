@@ -1,0 +1,159 @@
+\section{Δομή Κώδικα και Περιβάλλον Ανάπτυξης}
+\label{sec:code_structure}
+
+\subsection{Οργάνωση Αποθετηρίου}
+
+Το έργο οργανώνεται ως ενιαία Python εφαρμογή χωρίς ξεχωριστό frontend framework. Η επιλογή αυτή αντικατοπτρίζει άμεσα την αρχιτεκτονική απόφαση της ενότητας~\ref{sec:tech_stack}: ένας μόνο Python χώρος εκτέλεσης που ενσωματώνει τη διεπαφή χρήστη (\emph{Streamlit}), τη Μηχανή Δέντρου Απόφασης και το RAG Pipeline. Ο φάκελος \texttt{chroma\_db/} δημιουργείται αυτόματα κατά τη φάση ευρετηρίασης.
+
+\begin{lstlisting}[
+  language={},
+  caption={Δομή αποθετηρίου του έργου},
+  label={lst:project_structure},
+  basicstyle=\ttfamily\small,
+  frame=single,
+  xleftmargin=1em
+]
+gdpr-neurosymbolic-compliance-system/
+|-- app.py                   # Streamlit entry point
+|-- engine.py                # DecisionTreeEngine class
+|-- models.py                # Python dataclasses (I/O models)
+|-- config.py                # Environment configuration
+|-- decision_tree.yaml       # Node definitions (E1-E35)
+|-- rag/
+|   |-- __init__.py
+|   |-- pipeline.py          # RAGPipeline class
+|   |-- ingestion.py         # Offline document ingestion
+|   |-- hierarchical_chunking.py  # SAC chunking logic
+|   `-- prompts.py           # Prompt templates
+|-- data/
+|   `-- legal_documents/
+|       |-- gdpr_en.pdf
+|       |-- n4624_2019_el.pdf
+|       `-- edpb_guidelines/
+|-- chroma_db/               # Auto-generated: ChromaDB vector store
+`-- requirements.txt
+\end{lstlisting}
+
+\noindent
+Η δομή αυτή είναι εσκεμμένα συμπαγής: η πλήρης εφαρμογή περιλαμβάνει 9 αρχεία Python και ένα αρχείο YAML. Αξιοσημείωτη είναι η ύπαρξη του αρχείου \texttt{rag/hierarchical\_chunking.py}, το οποίο υλοποιεί ξεχωριστά τη λογική τμηματοποίησης (\emph{Summary-Augmented Chunking}) και επιτρέπει τη χρήση της τόσο κατά την ευρετηρίαση όσο και κατά την αξιολόγηση.
+
+\subsection{Εξαρτήσεις}
+
+Ο Κώδικας~\ref{lst:requirements} παρουσιάζει τις εξαρτήσεις του έργου. Απαιτείται μόνο ένα εικονικό περιβάλλον Python· δεν υπάρχει εξάρτηση από Node.js, npm ή οποιοδήποτε άλλο runtime εκτός Python. Η έκδοση κάθε βιβλιοθήκης επιλέχθηκε ώστε να εξασφαλίζεται συμβατότητα μεταξύ LangChain 0.3, ChromaDB και του OpenAI SDK.
+
+\begin{lstlisting}[
+  language={},
+  caption={Αρχείο \texttt{requirements.txt}},
+  label={lst:requirements},
+  basicstyle=\ttfamily\small,
+  frame=single,
+  xleftmargin=1em
+]
+# UI
+streamlit==1.38.0
+
+# Decision tree
+pyyaml==6.0.2
+
+# RAG stack
+langchain==0.3.7
+langchain-openai==0.2.8
+chromadb==0.5.18
+sentence-transformers==3.2.1   # multilingual-e5-large
+
+# Document processing
+pymupdf==1.24.11               # PDF loading (fitz)
+
+# Environment & LLM
+python-dotenv==1.0.1
+openai==1.54.4
+\end{lstlisting}
+
+\subsection{Διαχείριση Διαμόρφωσης}
+
+Όλες οι ευαίσθητες παράμετροι (κλειδιά API, μονοπάτια αρχείων, hyperparameters) διαχειρίζονται μέσω μεταβλητών περιβάλλοντος, φορτωμένων από αρχείο \texttt{.env} μέσω της βιβλιοθήκης \emph{python-dotenv}. Σε αντίθεση με προσεγγίσεις που χρησιμοποιούν κλάση \texttt{Settings} (Pydantic Settings), η επιλογή απλών μεταβλητών module επιπέδου μειώνει τις εξαρτήσεις και διευκολύνει την ανάγνωση.
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Αρχείο \texttt{config.py} --- διαχείριση διαμόρφωσης},
+  label={lst:config},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+import os
+from dotenv import load_dotenv
+
+load_dotenv()  # Load from .env if present
+
+# OpenAI
+OPENAI_API_KEY     = os.getenv("OPENAI_API_KEY", "")
+OPENAI_MODEL       = os.getenv("OPENAI_MODEL", "gpt-4o")
+OPENAI_TEMPERATURE = float(os.getenv("OPENAI_TEMPERATURE", "0.0"))
+
+# ChromaDB (local persistent storage)
+CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", "./chroma_db")
+CHROMA_COLLECTION  = os.getenv("CHROMA_COLLECTION", "gdpr_legal_docs")
+
+# Embedding model (runs locally via sentence-transformers)
+EMBEDDING_MODEL    = os.getenv("EMBEDDING_MODEL",
+                               "intfloat/multilingual-e5-large")
+
+# RAG parameters
+RETRIEVAL_K        = int(os.getenv("RETRIEVAL_K", "5"))
+
+# Decision tree
+DECISION_TREE_PATH = os.getenv("DECISION_TREE_PATH",
+                               "./decision_tree.yaml")
+\end{lstlisting}
+
+\noindent
+Κρίσιμη παράμετρος είναι το \texttt{OPENAI\_TEMPERATURE = 0.0}, η οποία διασφαλίζει ντετερμινιστική παραγωγή επεξήγησης: ίδια ερώτηση στον ίδιο νομικό κόμβο παράγει πάντοτε ίδια απάντηση, προϋπόθεση ιχνηλασιμότητας και επαναληψιμότητας αποτελεσμάτων.
+
+\subsection{Εκκίνηση Περιβάλλοντος Ανάπτυξης}
+
+Η εγκατάσταση και εκκίνηση του συστήματος σε περιβάλλον ανάπτυξης πραγματοποιείται σε τρία βήματα:
+
+\begin{enumerate}
+    \item \textbf{Δημιουργία εικονικού περιβάλλοντος και εγκατάσταση εξαρτήσεων:}
+\begin{lstlisting}[
+  language={},
+  basicstyle=\ttfamily\small,
+  frame=single,
+  xleftmargin=1em
+]
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+\end{lstlisting}
+
+    \item \textbf{Δημιουργία αρχείου \texttt{.env} και εκτέλεση ευρετηρίασης (μία φορά):}
+\begin{lstlisting}[
+  language={},
+  basicstyle=\ttfamily\small,
+  frame=single,
+  xleftmargin=1em
+]
+echo "OPENAI_API_KEY=sk-..." > .env
+python rag/ingestion.py         # Builds ./chroma_db/
+\end{lstlisting}
+
+    \item \textbf{Εκκίνηση εφαρμογής:}
+\begin{lstlisting}[
+  language={},
+  basicstyle=\ttfamily\small,
+  frame=single,
+  xleftmargin=1em
+]
+streamlit run app.py
+# Προσβάσιμη στο http://localhost:8501
+\end{lstlisting}
+\end{enumerate}
+
+\noindent
+Η εντολή \texttt{streamlit run app.py} εκκινεί τόσο τον web server όσο και την εφαρμογή εντός ενός βήματος. Δεν απαιτείται ξεχωριστή εκκίνηση backend server, διαχείριση CORS ή ρύθμιση proxy.

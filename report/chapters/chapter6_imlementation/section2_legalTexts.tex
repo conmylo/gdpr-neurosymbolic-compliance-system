@@ -1,0 +1,232 @@
+\section{Επεξεργασία Νομικών Κειμένων}
+\label{sec:legal_texts}
+
+Η ευρετηρίαση των νομικών κειμένων αποτελεί μια εφάπαξ διαδικασία (\emph{offline ingestion}) που εκτελείται κατά την εγκατάσταση του συστήματος. Το αποτέλεσμά της --- οι διανυσματικές αναπαραστάσεις αποθηκευμένες στη \emph{ChromaDB} --- παραμένει σταθερό έως ότου απαιτηθεί επικαιροποίηση λόγω νέας νομοθεσίας. Η υλοποίηση κατανέμεται σε δύο αρχεία: \texttt{rag/ingestion.py} (ενορχήστρωση) και \texttt{rag/hierarchical\_chunking.py} (τμηματοποίηση).
+
+\subsection{Αντιστοίχιση Άρθρων σε Κόμβους}
+
+Θεμελιώδης σχεδιαστική απόφαση της ευρετηρίασης είναι η ρητή αντιστοίχιση κάθε άρθρου νομικού κειμένου στους κόμβους του Δέντρου Απόφασης που το αφορούν. Αυτό επιτυγχάνεται μέσω τριών λεξικών αντιστοίχισης που ορίζονται στατικά στο \texttt{rag/ingestion.py}:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Λεξικά αντιστοίχισης άρθρων σε κόμβους (\texttt{rag/ingestion.py})},
+  label={lst:node_maps},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+# Αντιστοίχιση άρθρων ΓΚΠΔ σε κόμβους δέντρου
+GDPR_ARTICLE_NODE_MAP = {
+    "4":  ["E1", "E1a"],
+    "5":  ["E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11"],
+    "6":  ["E4", "E12", "E13", "E14", "E15", "E16", "E17", "E18"],
+    "7":  ["E13", "E14", "E15", "E16", "E17"],
+    "8":  ["E2", "E2a"],
+    "9":  ["E22", "E22a", "E22b"],
+    "25": ["E23"],
+    "30": ["E24"],
+    "35": ["E25"],
+    "37": ["E26"],
+    "28": ["E27"],
+    "33": ["E28"],
+}
+
+# Αντιστοίχιση άρθρων ν. 4624/2019 σε κόμβους
+GREEK_LAW_ARTICLE_NODE_MAP = {
+    "21": ["E2", "E2a"],
+    "22": ["E22b"],
+}
+
+# Αντιστοίχιση κατευθυντήριων γραμμών ΕΣΠΔ σε κόμβους
+GUIDANCE_NODE_MAP = {
+    "edpb_guidelines_consent.pdf":
+        ["E2", "E2a", "E13", "E14", "E15", "E16", "E17"],
+    "edpb_guidelines_legitimate_interest.pdf":
+        ["E18", "E18a"],
+    "edpb_guidelines_special_categories.pdf":
+        ["E22", "E22a", "E22b"],
+    "edpb_guidelines_dpia.pdf":
+        ["E25", "E25a"],
+}
+\end{lstlisting}
+
+\noindent
+Τα λεξικά αυτά αποτελούν τη γέφυρα μεταξύ του Συμβολικού Επιπέδου (κόμβοι δέντρου) και του Νευρωνικού Επιπέδου (διανυσματική ανάκτηση): κάθε τμήμα που ευρετηριάζεται φέρει δυαδικές σημαίες (\emph{boolean flags}) για τους κόμβους που το αφορούν, επιτρέποντας στη συνέχεια στοχευμένη ανάκτηση ανά κόμβο κατά τη διάσχιση του δέντρου.
+
+\subsection{Ιεραρχική Τμηματοποίηση (SAC)}
+
+Η τμηματοποίηση των νομικών κειμένων υλοποιείται στο αρχείο \texttt{rag/hierarchical\_chunking.py} μέσω της τεχνικής \emph{Summary-Augmented Chunking} (SAC). Κεντρική αφαίρεση είναι η κλάση \texttt{StructuralChunk}, η οποία εκπροσωπεί ένα τμήμα νομικού κειμένου εμπλουτισμένο με δομικά μεταδεδομένα:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Κλάση \texttt{StructuralChunk} και \texttt{ChunkingConfig}
+           (\texttt{rag/hierarchical\_chunking.py})},
+  label={lst:structural_chunk},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+from dataclasses import dataclass, field
+
+@dataclass
+class ChunkingConfig:
+    chunk_size:    int   = 800   # max tokens per chunk
+    chunk_overlap: int   = 100
+    add_summaries: bool  = True  # enable SAC enrichment
+
+@dataclass
+class StructuralChunk:
+    text:           str
+    doc_type:       str          # "gdpr" | "greek_law" | "guidance"
+    source:         str          # filename or regulation name
+    article:        str          # e.g. "9"
+    paragraph:      str          # e.g. "1"
+    node_relevance: list[str]    # e.g. ["E22", "E22a"]
+    summary:        str = ""     # SAC: parent article summary
+\end{lstlisting}
+
+\noindent
+Το πεδίο \texttt{doc\_type} επιτρέπει τη διαφοροποίηση κατά την ανάκτηση: νομοθεσία (\texttt{"gdpr"}, \texttt{"greek\_law"}) και κατευθυντήριες γραμμές (\texttt{"guidance"}) αντιμετωπίζονται ξεχωριστά για να εξασφαλιστεί η ισορροπημένη στρατηγική ανάκτησης που περιγράφεται στην ενότητα~\ref{subsec:ragAdvanced}.
+
+Οι συναρτήσεις \texttt{chunk\_structured\_legal()} και \texttt{chunk\_guidance()} παράγουν λίστες \texttt{StructuralChunk} από κείμενο νομοθεσίας και κατευθυντήριες γραμμές αντίστοιχα. Η SAC εμπλουτίζει κάθε τμήμα με την περίληψη του άρθρου-γονέα, αποτρέποντας την απώλεια πλαισίου κατά την ανάκτηση εκτός ροής.
+
+\subsection{Φόρτωση Εγγράφων}
+
+Η φόρτωση των PDF αρχείων πραγματοποιείται μέσω της βιβλιοθήκης \emph{PyMuPDF} (\texttt{fitz}). Η συνάρτηση \texttt{load\_document()} αποτελεί ενιαίο σημείο εισόδου για κάθε τύπο εγγράφου, αξιοποιώντας την αντιστοίχιση κόμβων για τον εντοπισμό της συσχέτισης κάθε άρθρου:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Φόρτωση νομικού εγγράφου και παραγωγή τμημάτων
+           (\texttt{rag/ingestion.py})},
+  label={lst:load_document},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+import fitz  # PyMuPDF
+from rag.hierarchical_chunking import (
+    ChunkingConfig, StructuralChunk,
+    chunk_structured_legal, chunk_guidance
+)
+
+def _classify(filename: str) -> str:
+    """Classify document type from filename."""
+    fn = filename.lower()
+    if "gdpr" in fn:
+        return "gdpr"
+    if "4624" in fn or "n4624" in fn:
+        return "greek_law"
+    return "guidance"
+
+def load_document(
+    path: str,
+    node_map: dict,
+    cfg: ChunkingConfig | None = None
+) -> list[StructuralChunk]:
+    """Load a PDF, extract text per page, chunk with SAC."""
+    cfg = cfg or ChunkingConfig()
+    doc_type = _classify(path)
+    doc      = fitz.open(path)
+    pages    = [page.get_text() for page in doc]
+    full_text = "\n".join(pages)
+
+    if doc_type == "guidance":
+        return chunk_guidance(
+            full_text,
+            source=path,
+            node_relevance=node_map.get(path, []),
+            cfg=cfg
+        )
+    return chunk_structured_legal(
+        full_text,
+        doc_type=doc_type,
+        source=path,
+        article_node_map=node_map,
+        cfg=cfg
+    )
+\end{lstlisting}
+
+\subsection{Ευρετηρίαση στη ChromaDB}
+
+Μετά τη φόρτωση και τμηματοποίηση, κάθε \texttt{StructuralChunk} μετατρέπεται σε SAC-εμπλουτισμένο κείμενο, μετασχηματίζεται σε διάνυσμα μέσω του \emph{multilingual-e5-large} και αποθηκεύεται στη \emph{ChromaDB}. Κρίσιμο στοιχείο της ευρετηρίασης είναι η παραγωγή δυαδικών σημαιών κόμβων στα μεταδεδομένα:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Ευρετηρίαση τμημάτων στη ChromaDB με δυαδικές σημαίες κόμβων
+           (\texttt{rag/ingestion.py})},
+  label={lst:build_index},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+import chromadb
+from sentence_transformers import SentenceTransformer
+import config
+
+def build_index(chunks: list[StructuralChunk]) -> None:
+    """Embed and store all legal chunks in ChromaDB."""
+    embedder = SentenceTransformer(config.EMBEDDING_MODEL)
+
+    client = chromadb.PersistentClient(path=config.CHROMA_PERSIST_DIR)
+    collection = client.get_or_create_collection(
+        name=config.CHROMA_COLLECTION,
+        metadata={"hnsw:space": "cosine"}
+    )
+
+    sac_texts, ids, metadatas = [], [], []
+    for i, c in enumerate(chunks):
+        # Summary-Augmented Chunking: prepend article summary
+        sac_text = (
+            f"[ARTICLE SUMMARY] {c.summary}\n\n"
+            f"[CHUNK] {c.text}"
+        ) if c.summary else c.text
+        sac_texts.append(sac_text)
+
+        ids.append(f"{c.doc_type}_{c.source}_art{c.article}_{i}")
+
+        # Build metadata with per-node boolean flags
+        meta = {
+            "doc_type":  c.doc_type,
+            "source":    c.source,
+            "article":   c.article,
+            "paragraph": c.paragraph,
+        }
+        # Boolean flag for each relevant node (e.g. node_E9: True)
+        for n in c.node_relevance:
+            meta[f"node_{n}"] = True
+
+        metadatas.append(meta)
+
+    embeddings = embedder.encode(
+        sac_texts, batch_size=32, show_progress_bar=True
+    ).tolist()
+
+    collection.add(
+        documents=sac_texts,
+        embeddings=embeddings,
+        ids=ids,
+        metadatas=metadatas
+    )
+    print(f"Indexed {len(chunks)} legal chunks into ChromaDB.")
+\end{lstlisting}
+
+\noindent
+Η γραμμή~26 (\texttt{meta[f"node\_\{n\}"] = True}) αποτελεί την καρδιά της στοχευμένης ανάκτησης: για κάθε κόμβο στη λίστα \texttt{node\_relevance} ενός τμήματος εισάγεται δυαδική σημαία στα μεταδεδομένα της \emph{ChromaDB}. Κατά την ανάκτηση, το φίλτρο \texttt{\{"node\_E9": True\}} επιστρέφει αποκλειστικά τα τμήματα που αφορούν τον κόμβο~E9, αποφεύγοντας θόρυβο από άσχετα νομικά άρθρα.
+
+Η διαδικασία ευρετηρίασης παράγει συνολικά περίπου 1.400 τμήματα· η \emph{ChromaDB} αποθηκεύεται τοπικά (\texttt{./chroma\_db/}) και δεν χρειάζεται επανεκτέλεση κατά τις επόμενες εκκινήσεις της εφαρμογής.

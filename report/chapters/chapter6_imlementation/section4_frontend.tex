@@ -1,0 +1,355 @@
+\section{Διεπαφή Χρήστη --- Streamlit}
+\label{sec:frontend}
+
+Η διεπαφή χρήστη υλοποιείται στο αρχείο \texttt{app.py} με το πλαίσιο \emph{Streamlit}. Σε αντίθεση με παραδοσιακές προσεγγίσεις βηματικής φόρμας (wizard) που συλλέγουν όλα τα δεδομένα εκ των προτέρων, η εφαρμογή παρουσιάζει \emph{έναν κόμβο κάθε φορά}, αντικατοπτρίζοντας αυτούσια την πορεία διάσχισης του δέντρου. Ο χρήστης απαντά στην ερώτηση του τρέχοντος κόμβου και η μηχανή αξιολογεί αν έχει ήδη επαρκή πληροφορία για να εξαγάγει αποτέλεσμα.
+
+\subsection{Αρχικοποίηση και Κατάσταση Εφαρμογής}
+
+Η αρχικοποίηση της εφαρμογής φορτώνει τη μηχανή μία φορά μέσω \texttt{@st.cache\_resource} και ορίζει τέσσερις μεταβλητές κατάστασης:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Αρχικοποίηση και φόρτωση μηχανής (\texttt{app.py})},
+  label={lst:app_init},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+import streamlit as st
+import config
+from engine import DecisionTreeEngine
+from models import ComplianceResult, ComplianceSummary
+
+@st.cache_resource
+def load_engine() -> DecisionTreeEngine:
+    """Φόρτωση μηχανής (και embedder ~1.1 GB) μία φορά."""
+    rag = None
+    try:
+        from rag.pipeline import RAGPipeline
+        rag = RAGPipeline()
+    except Exception:
+        pass   # graceful degradation: χωρίς RAG
+    return DecisionTreeEngine(config.DECISION_TREE_PATH, rag=rag)
+
+def init_session() -> None:
+    defaults = {
+        "current_node": "E1",   # τρέχων κόμβος
+        "node_answers": {},      # {node_id: answer_value}
+        "path":         [],      # ιστορικό κόμβων
+        "result":       None,    # ComplianceResult | None
+    }
+    for key, val in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = val
+\end{lstlisting}
+
+\subsection{Παρουσίαση Κόμβου και Πρώιμος Τερματισμός}
+
+Κάθε κόμβος παρουσιάζεται ως σύνολο radio buttons με τις επιλογές που ορίζει το YAML. Μετά από κάθε υποβολή, καλείται η \texttt{attempt\_tree\_exit()}, η οποία ελέγχει αν η μηχανή μπορεί να εξαγάγει αποτέλεσμα με τις ήδη γνωστές απαντήσεις:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Παρουσίαση κόμβου και πρώιμος τερματισμός
+           (\texttt{app.py})},
+  label={lst:render_node},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+def attempt_tree_exit(engine: DecisionTreeEngine) -> bool:
+    """Καλεί partial evaluation. Αν επιστρέψει αποτέλεσμα,
+    αποθηκεύει και ανανεώνει τη σελίδα."""
+    result = engine.evaluate_deterministic(
+        st.session_state.node_answers
+    )
+    if result:
+        st.session_state.result       = result
+        st.session_state.current_node = None
+        st.rerun()
+    return result is not None
+
+def render_current_node(engine: DecisionTreeEngine) -> None:
+    """Παρουσιάζει τον τρέχοντα κόμβο ως radio-button φόρμα."""
+    node_id = st.session_state.current_node
+    if not node_id:
+        return
+
+    node = engine.tree[node_id]
+    options = node.get("options", [])
+    labels  = [opt["label"] for opt in options]
+    values  = [opt["value"] for opt in options]
+
+    with st.form(key=f"node_{node_id}"):
+        st.markdown(f"**{node['question']}**")
+        idx = st.radio(
+            label="",
+            options=range(len(labels)),
+            format_func=lambda i: labels[i],
+            label_visibility="collapsed"
+        )
+        submitted = st.form_submit_button(
+            "Επόμενο →", type="primary"
+        )
+
+    if submitted:
+        chosen_value = values[idx]
+        # Αποθήκευση απάντησης
+        st.session_state.node_answers[node_id] = chosen_value
+        st.session_state.path.append(node_id)
+
+        # Έλεγχος πρώιμου τερματισμού
+        if attempt_tree_exit(engine):
+            return
+
+        # Υπολογισμός επόμενου κόμβου
+        chosen_opt = options[idx]
+        next_node  = engine._resolve_next(
+            chosen_opt.get("next"), st.session_state.node_answers
+        )
+        if isinstance(next_node, str):
+            st.session_state.current_node = next_node
+        st.rerun()
+\end{lstlisting}
+
+\subsection{Λεξικό Διορθωτικών Ενεργειών}
+
+Το λεξικό \texttt{REMEDIATION} αντιστοιχεί κάθε κόμβο σε κείμενο διορθωτικής ενέργειας, το οποίο εμφανίζεται στη διεπαφή όταν το αποτέλεσμα είναι \texttt{NOT\_ALLOWED} ή \texttt{ALLOWED\_WITH\_SAFEGUARDS}:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Λεξικό \texttt{REMEDIATION} (\texttt{app.py}) --- επιλεγμένες
+           εγγραφές},
+  label={lst:remediation},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+REMEDIATION: dict[str, str] = {
+    "E2a": (
+        "Λάβετε επαληθεύσιμη γονική συναίνεση ή περιορίστε "
+        "την πρόσβαση σε ανήλικους κάτω των 15 ετών."
+    ),
+    "E4": (
+        "Συντάξτε ενημερωτικό σημείωμα (Άρθρο 13/14 ΓΚΠΔ) "
+        "και κοινοποιήστε το πριν από τη συλλογή δεδομένων."
+    ),
+    "E12": (
+        "Καθορίστε και τεκμηριώστε τη νομική βάση επεξεργασίας "
+        "βάσει Άρθρου 6 ΓΚΠΔ."
+    ),
+    "E14": (
+        "Η συγκατάθεση πρέπει να παρέχεται ελεύθερα, χωρίς "
+        "δεσμευτικές ή αρνητικές συνέπειες από την άρνησή της."
+    ),
+    "E22": (
+        "Η επεξεργασία ειδικών κατηγοριών δεδομένων απαιτεί "
+        "ρητή συγκατάθεση ή άλλη εξαίρεση Άρθρου 9 ΓΚΠΔ."
+    ),
+    "E25": (
+        "Διενεργήστε ΕΑΠΔ (DPIA) σύμφωνα με Άρθρο 35 ΓΚΠΔ "
+        "πριν από την έναρξη της επεξεργασίας."
+    ),
+    "E26": (
+        "Ορίστε Υπεύθυνο Προστασίας Δεδομένων (DPO) και "
+        "γνωστοποιήστε τα στοιχεία επικοινωνίας του."
+    ),
+    # ... (ορίζονται εγγραφές για κόμβους E2a έως E28)
+}
+\end{lstlisting}
+
+\subsection{Παραγωγή Σύνοψης Συμμόρφωσης}
+
+Η συνάρτηση \texttt{\_generate\_compliance\_summary()} μετατρέπει το \texttt{ComplianceResult} σε \texttt{ComplianceSummary} αξιοποιώντας τη λίστα \texttt{audit\_trail} για να κατατάξει κάθε ομάδα κόμβων ως συμμορφούμενη, μη συμμορφούμενη ή υπό συνθήκη:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Παραγωγή \texttt{ComplianceSummary} (\texttt{app.py})},
+  label={lst:summary},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+NODE_GROUP_LABELS = {
+    "E1":  "Πεδίο Εφαρμογής",
+    "E4":  "Αρχές Επεξεργασίας",
+    "E12": "Νομική Βάση",
+    "E22": "Ειδικές Κατηγορίες",
+    "E23": "Υποχρεώσεις Υπευθύνου",
+}
+
+def _generate_compliance_summary(
+    result: ComplianceResult
+) -> ComplianceSummary:
+    compliant, non_compliant, conditional = [], [], []
+    remediation_actions = []
+
+    for entry in result.audit_trail:
+        group_label = NODE_GROUP_LABELS.get(entry.node_id)
+        if not group_label:
+            continue
+        if result.result == "ALLOWED":
+            compliant.append(group_label)
+        elif result.result == "NOT_ALLOWED":
+            non_compliant.append(group_label)
+            if entry.node_id in REMEDIATION:
+                remediation_actions.append(
+                    REMEDIATION[entry.node_id]
+                )
+        else:
+            conditional.append(group_label)
+
+    return ComplianceSummary(
+        overall_result=result.result,
+        compliant_areas=compliant,
+        non_compliant_areas=non_compliant,
+        conditional_areas=conditional,
+        critical_gaps=[e for e in non_compliant],
+        recommended_actions=remediation_actions,
+        primary_articles=result.articles,
+        confidence_level=0.9 if result.audit_trail else 0.5,
+    )
+\end{lstlisting}
+
+\subsection{Εμφάνιση Αποτελεσμάτων}
+
+Η οθόνη αποτελεσμάτων αποδίδει τέσσερις ενότητες: (α) χρωματικά κωδικοποιημένη ένδειξη αποτελέσματος, (β) τις νομικές επεξηγήσεις από το RAG Pipeline σε αναδιπλούμενα πλαίσια με βαθμολογία εμπιστοσύνης, (γ) τον πίνακα ιστορικού διάσχισης (\emph{audit trail}), και (δ) διορθωτικές ενέργειες βάσει \texttt{REMEDIATION}:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Απόδοση αποτελεσμάτων (\texttt{app.py})},
+  label={lst:render_results},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+import pandas as pd
+
+def step_results(result: ComplianceResult) -> None:
+    summary = _generate_compliance_summary(result)
+
+    # (α) Status banner
+    RENDER_FN = {
+        "ALLOWED":                st.success,
+        "NOT_ALLOWED":            st.error,
+        "ALLOWED_WITH_SAFEGUARDS": st.warning,
+    }
+    RENDER_FN[result.result](
+        f"**{result.result.replace('_',' ')}**\n\n{result.reason}"
+    )
+    if result.articles:
+        st.caption("Σχετικά άρθρα: " + " · ".join(result.articles))
+
+    # (β) RAG νομικές επεξηγήσεις
+    if result.explanations:
+        st.subheader("Νομική Ανάλυση")
+        for expl in result.explanations:
+            header = f"Κόμβος {expl.node_id} — {', '.join(expl.articles)}"
+            with st.expander(header):
+                st.write(expl.text)
+                for src, conf in zip(expl.sources,
+                                     expl.source_confidences or []):
+                    st.caption(f"Πηγή: {src} (εμπιστοσύνη {conf}%)")
+
+    # (γ) Audit trail
+    st.subheader("Ιστορικό Αξιολόγησης")
+    rows = [{"Κόμβος": e.node_id, "Ερώτηση": e.question,
+             "Απάντηση": e.answer} for e in result.audit_trail]
+    st.dataframe(pd.DataFrame(rows),
+                 use_container_width=True, hide_index=True)
+
+    # (δ) Διορθωτικές ενέργειες
+    if summary.recommended_actions:
+        st.subheader("Απαιτούμενες Ενέργειες")
+        for action in summary.recommended_actions:
+            st.warning(action, icon="⚠️")
+
+    st.divider()
+    if st.button("← Νέα Αξιολόγηση"):
+        for key in ["current_node","node_answers","path","result"]:
+            st.session_state.pop(key, None)
+        st.rerun()
+\end{lstlisting}
+
+\subsection{Προσαρμογή CSS και Sidebar}
+
+Η συνάρτηση \texttt{inject\_css()} εισάγει προσαρμοσμένο CSS για χρωματικά chips αποτελέσματος, μεγαλύτερα radio buttons και βελτιωμένη ευαναγνωσία κώδικα. Το sidebar περιέχει πληροφορίες σχετικά με το σύστημα και σύνδεσμο στο αποθετήριο:
+
+\begin{lstlisting}[
+  language=Python,
+  caption={Εισαγωγή CSS και sidebar (\texttt{app.py})},
+  label={lst:css_sidebar},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{orange!80!black},
+  commentstyle=\color{gray!80}\itshape,
+  frame=single, numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=2em, framexleftmargin=2em
+]
+def inject_css() -> None:
+    st.markdown("""
+    <style>
+    .stRadio > div { gap: 0.6rem; }
+    .stRadio label { font-size: 1.02rem; }
+    div[data-testid="stExpander"] summary {
+        font-weight: 600;
+    }
+    </style>""", unsafe_allow_html=True)
+
+def render_sidebar() -> None:
+    with st.sidebar:
+        st.header("Πληροφορίες Συστήματος")
+        st.info(
+            "Υβριδικό Νευρο-Συμβολικό σύστημα αξιολόγησης "
+            "συμμόρφωσης ΓΚΠΔ.\n\n"
+            "Δέντρο Απόφασης: 35 κόμβοι\n"
+            "RAG Pipeline: GPT-4o + ChromaDB"
+        )
+        st.caption("Το σύστημα δεν παρέχει νομικές συμβουλές.")
+
+def main() -> None:
+    st.set_page_config(
+        page_title="GDPR Compliance Checker",
+        page_icon="⚖️",
+        layout="wide"
+    )
+    inject_css()
+    render_sidebar()
+    st.title("⚖️ Έλεγχος Συμμόρφωσης ΓΚΠΔ")
+
+    init_session()
+    engine = load_engine()
+
+    if st.session_state.result:
+        step_results(st.session_state.result)
+    elif st.session_state.current_node:
+        render_current_node(engine)
+    else:
+        st.info("Η αξιολόγηση ολοκληρώθηκε.")
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\noindent
+Η κεντρική ροή \texttt{main()} (γραμμές 19--33) αποφασίζει τι θα εμφανιστεί βάσει δύο μεταβλητών κατάστασης: αν υπάρχει αποτέλεσμα (\texttt{st.session\_state.result}) παρουσιάζεται η οθόνη αποτελεσμάτων, αλλιώς αν υπάρχει ενεργός κόμβος (\texttt{st.session\_state.current\_node}) εμφανίζεται ο κόμβος για απάντηση. Αυτή η απλή λογική δύο καταστάσεων είναι ικανή να εκφράσει πλήρη διαλογική πορεία αξιολόγησης χωρίς πολύπλοκο state machine.

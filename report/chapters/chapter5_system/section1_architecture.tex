@@ -1,0 +1,149 @@
+\section{Αρχιτεκτονική του Υβριδικού Συστήματος}
+\label{sec:architecture}
+
+Ο σχεδιασμός του προτεινόμενου συστήματος ακολουθεί τις αρχές της Νευρο-Συμβολικής Τεχνητής Νοημοσύνης (\emph{Neuro-Symbolic AI}), όπως αυτές αναλύθηκαν στο Κεφάλαιο~\ref{chapter:tech}. Η κεντρική αρχιτεκτονική απόφαση που διέπει ολόκληρο τον σχεδιασμό είναι η \emph{αυστηρός διαχωρισμός αρμοδιοτήτων} μεταξύ των δύο επιπέδων: το \emph{Συμβολικό Επίπεδο} αναλαμβάνει αποκλειστικά τη λήψη νομικών αποφάσεων, ενώ το \emph{Νευρωνικό Επίπεδο} επικουρεί αποκλειστικά στην ανάκτηση και επεξήγηση της σχετικής νομοθεσίας. Με αυτή την κατανομή, εξαλείφεται ο κίνδυνος παραγωγής πλαστών αποτελεσμάτων σε κρίσιμες νομικές αποφάσεις, καθώς το γλωσσικό μοντέλο δεν εμπλέκεται ποτέ στη διαδικασία κρίσης, αλλά μόνο στη διατύπωση της εξήγησης.
+
+Από τεχνολογική σκοπιά, η αρχιτεκτονική υιοθετεί έναν \emph{ενιαίο Python χώρο εκτέλεσης}: η διεπαφή χρήστη, η μηχανή αποφάσεων και το RAG pipeline συνυπάρχουν στην ίδια διεργασία, επικοινωνούν μέσω κλήσεων συναρτήσεων (function calls) και όχι μέσω δικτυακού πρωτοκόλλου. Η επιλογή αυτή εξαλείφει το επίπεδο REST API, μειώνει την πολυπλοκότητα ανάπτυξης και καθιστά το σύστημα άμεσα επαληθεύσιμο σε ακαδημαϊκό πλαίσιο με ελάχιστη υποδομή.
+
+\subsection{Τα Επίπεδα της Αρχιτεκτονικής}
+
+Το σύστημα οργανώνεται σε τέσσερα λειτουργικά επίπεδα, τα οποία απεικονίζονται στο Σχήμα~\ref{fig:system_architecture}:
+
+\paragraph{Επίπεδο 1 — Διεπαφή Χρήστη (Streamlit App).}
+Το επίπεδο αυτό υλοποιείται ως διαδικτυακή εφαρμογή Python μέσω του πλαισίου Streamlit και αποτελεί το μοναδικό σημείο επαφής μεταξύ συστήματος και χρήστη (DPO ή προγραμματιστής). Η διεπαφή παρουσιάζει έναν-έναν τους κόμβους του Δέντρου Απόφασης ως ερωτήσεις πολλαπλής επιλογής: ο χρήστης απαντά σε έναν κόμβο κάθε φορά, η απάντηση αποθηκεύεται άμεσα στο λεξικό \emph{st.session\_state.node\_answers} και η εφαρμογή ελέγχει αμέσως, μέσω κλήσης \emph{evaluate\_deterministic()}, αν το δέντρο έχει ήδη τερματίσει --- χωρίς να αναμένει την ολοκλήρωση όλων των υπόλοιπων κόμβων. Υποστηρίζεται επίσης η πλοήγηση προς τα πίσω μέσω του \emph{st.session\_state.path} για διόρθωση προηγούμενων απαντήσεων. Μόλις το Δέντρο Απόφασης τερματίσει, η εφαρμογή αποδίδει το αποτέλεσμα ως δομημένη αναφορά συμμόρφωσης.
+
+\paragraph{Επίπεδο 2 — Συμβολικό Επίπεδο (Decision Tree Engine).}
+Η \emph{Μηχανή Δέντρου Απόφασης} συνιστά τον πυρήνα του συστήματος. Η Streamlit εφαρμογή καλεί τη μέθοδο \emph{evaluate\_deterministic()} μετά από κάθε απάντηση για έλεγχο πρώιμου τερματισμού, και τη μέθοδο \emph{evaluate()} για την τελική αξιολόγηση όταν το δέντρο έχει οδηγήσει σε φυλλικό κόμβο. Η μηχανή διαβάζει τη δομή του δέντρου από αρχείο YAML, διασχίζει τους κόμβους (E1--E28 και παρακλάδια) αξιολογώντας κάθε νομική προϋπόθεση βάσει του λεξικού απαντήσεων \emph{node\_answers}, και παράγει ένα ντετερμινιστικό αποτέλεσμα: \emph{ALLOWED}, \emph{NOT\_ALLOWED} ή \emph{ALLOWED\_WITH\_SAFEGUARDS}. Σε περίπτωση που ο κόμβος φέρει την ιδιότητα \emph{rag\_trigger: true}, η μηχανή ενεργοποιεί το Νευρωνικό Επίπεδο, διαβιβάζοντας τη στοχευμένη ερώτηση ανάκτησης. Η διαδρομή κάθε αξιολόγησης καταγράφεται σε ιστορικό ελέγχου (audit log) για πλήρη ιχνηλασιμότητα.
+
+\paragraph{Επίπεδο 3 — Νευρωνικό Επίπεδο (RAG Pipeline).}
+Το επίπεδο αυτό περιλαμβάνει τον \emph{RAG Orchestrator}, ο οποίος υλοποιείται με τη βιβλιοθήκη LangChain, τη διανυσματική βάση δεδομένων \emph{ChromaDB} και το γλωσσικό μοντέλο \emph{GPT-4o} μέσω του OpenAI API. Ο RAG Orchestrator λαμβάνει το ερώτημα ανάκτησης από το Δέντρο Απόφασης, εκτελεί σημασιολογική αναζήτηση στη ChromaDB για την εύρεση των πλέον σχετικών νομικών τμημάτων (chunks), συνθέτει ένα δομημένο prompt για το GPT-4o και επιστρέφει στο Δέντρο Απόφασης μια κατανοητή νομική εξήγηση εμπλουτισμένη με παραπομπές. Κρίσιμο σχεδιαστικό χαρακτηριστικό: το Νευρωνικό Επίπεδο δεν αποφασίζει, μόνο επεξηγεί. Το σύστημα υποστηρίζει επίσης \emph{graceful degradation}: αν η ChromaDB δεν έχει ακόμα ευρετηριαστεί, η μηχανή παρακάμπτει το RAG και εκτελεί μόνο το Δέντρο Απόφασης, επιστρέφοντας αποτέλεσμα χωρίς νομικές επεξηγήσεις.
+
+\paragraph{Επίπεδο 4 — Βάση Νομικής Γνώσης (Knowledge Base).}
+Η βάση γνώσης αποτελείται από τα εξής νομικά κείμενα, τα οποία έχουν υποστεί επεξεργασία, κατάτμηση και ευρετηρίαση εκτός σύνδεσης (offline ingestion): τον Κανονισμό (ΕΕ) 2016/679 (ΓΚΠΔ), τον ν.~4624/2019 με τις τελευταίες τροποποιήσεις (ν.~5221/2025), καθώς και τις Κατευθυντήριες Γραμμές του ΕΣΠΔ 05/2020 (συγκατάθεση), 04/2019 (Privacy by Design) και WP251rev.01 (αυτοματοποιημένες αποφάσεις). Τα έγγραφα αυτά αποθηκεύονται ως διανύσματα εντός της ChromaDB, επιτρέποντας την ταχεία σημασιολογική ανάκτηση.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.7cm and 1.4cm,
+    >=stealth,
+    every node/.style={align=center, font=\small},
+    box/.style={rectangle, rounded corners=4pt, draw, minimum height=1cm, text width=3cm, text centered},
+    frontbox/.style={box, fill=blue!8, draw=blue!45},
+    stbox/.style={box, fill=blue!8, draw=blue!45, text width=4.6cm},
+    symbox/.style={box, fill=violet!8, draw=violet!50, text width=5.2cm},
+    neubox/.style={box, fill=teal!8, draw=teal!50, text width=2.8cm},
+    kbbox/.style={box, fill=orange!8, draw=orange!50, text width=2.8cm, minimum height=0.85cm},
+    layerlbl/.style={font=\footnotesize\bfseries\itshape, text=gray!65},
+    arr/.style={->, thick, draw=gray!55},
+    darr/.style={->, thick, dashed, draw=orange!65},
+]
+
+%% ---- PRESENTATION LAYER ----
+\node[frontbox] (user) at (0,0)
+  {\emph{Χρήστης}\\{\footnotesize DPO / Developer}};
+\node[stbox] (streamlit) at (5.0,0)
+  {\emph{Streamlit App}\\{\footnotesize Wizard · Αναφορά Αποτελεσμάτων}};
+\node[frontbox] (rpt) at (10.2,0)
+  {\emph{Αναφορά}\\{\footnotesize \textit{Compliance Report}}};
+
+%% ---- SYMBOLIC LAYER ----
+\node[symbox] (dt) at (5.0,-2.8)
+  {\emph{Decision Tree Engine}\\{\footnotesize Python $\cdot$ YAML Rules $\cdot$ Κόμβοι E1--E28}\\[2pt]
+   {\scriptsize \textcolor{violet!70!black}{\textit{Deterministic} $\cdot$ \textit{Auditable} $\cdot$ \textit{White-box}}}};
+
+%% ---- NEURAL LAYER ----
+\node[neubox] (rag) at (1.6,-5.5)
+  {\emph{RAG Orchestrator}\\{\footnotesize LangChain}};
+\node[neubox] (chroma) at (5.0,-5.5)
+  {\emph{ChromaDB}\\{\footnotesize Vector Store}};
+\node[neubox] (llm) at (8.4,-5.5)
+  {\emph{GPT-4o}\\{\footnotesize OpenAI API}};
+
+%% ---- KNOWLEDGE BASE ----
+\node[kbbox] (gdpr)  at (1.6,-8.0)
+  {\emph{GDPR}\\{\footnotesize (ΕΕ) 2016/679}};
+\node[kbbox] (greek) at (5.0,-8.0)
+  {\emph{Ν.~4624/2019}\\{\footnotesize Εφαρμ. νόμος}};
+\node[kbbox] (edpb)  at (8.4,-8.0)
+  {\emph{EDPB Guidelines}\\{\footnotesize 05/2020 · 04/2019}};
+
+%% ---- Arrows: Presentation ----
+\draw[arr] (user) -- (streamlit);
+\draw[arr] (streamlit) -- (rpt);
+
+%% ---- Streamlit <-> DT (direct Python call) ----
+\draw[arr] (streamlit.south) --
+    node[left, pos=0.5]{\scriptsize \emph{evaluate\_deterministic()}}
+    (dt.north);
+\draw[arr] (dt.north east) to[bend left=22]
+    node[right, pos=0.45]{\scriptsize \texttt{ComplianceResult}} (streamlit.south east);
+
+%% ---- DT -> RAG trigger ----
+\draw[darr] (dt.south west) -- node[left]{\scriptsize RAG trigger}
+    (rag.north);
+
+%% ---- Neural chain ----
+\draw[arr] (rag)    -- (chroma);
+\draw[arr] (chroma) -- (llm);
+\draw[darr] (llm.north west) to[bend right=35]
+    node[right, pos=0.35]{\scriptsize εξήγηση + citations} (dt.south east);
+
+%% ---- Knowledge Base -> ChromaDB (ingestion) ----
+\draw[arr] (gdpr.north)  to[bend left=15]  node[left, pos=0.4]{\scriptsize ingestion} (chroma.south west);
+\draw[arr] (greek.north) -- (chroma.south);
+\draw[arr] (edpb.north)  to[bend right=15] (chroma.south east);
+
+%% ---- Layer labels ----
+\node[layerlbl] at (-2,  0.0) {\rotatebox{90}{Παρουσίαση}};
+\node[layerlbl] at (-2, -2.8) {\rotatebox{90}{Symbolic}};
+\node[layerlbl] at (-2, -5.5) {\rotatebox{90}{Neural}};
+\node[layerlbl] at (-2, -8.0) {\rotatebox{90}{Knowledge Base}};
+
+\end{tikzpicture}
+\caption{Συνολική αρχιτεκτονική του υβριδικού συστήματος ελέγχου GDPR συμμόρφωσης. Η Streamlit εφαρμογή καλεί άμεσα τη Μηχανή Δέντρου Απόφασης εντός της ίδιας Python διεργασίας. Οι συμπαγείς βέλτες αντιστοιχούν στη βασική ροή δεδομένων, ενώ οι διακεκομμένες αντιστοιχούν στη δυναμική ενεργοποίηση του RAG Pipeline από το Δέντρο Απόφασης.}
+\label{fig:system_architecture}
+\end{figure}
+
+\subsection{Η Ροή Δεδομένων — Βήμα προς Βήμα}
+
+Η πλήρης διαδρομή από την εισαγωγή δεδομένων έως την εξαγωγή της αναφοράς συμμόρφωσης αναπτύσσεται στα ακόλουθα βήματα:
+
+\begin{enumerate}
+    \item \emph{Αρχικοποίηση:} Κατά την εκκίνηση της εφαρμογής, η Μηχανή Δέντρου Απόφασης φορτώνεται μία φορά μέσω \emph{@st.cache\_resource} και το \emph{decision\_tree.yaml} αναλύεται στη μνήμη. Ελέγχεται η διαθεσιμότητα της ChromaDB (RAG ετοιμότητα) και ο τρέχων κόμβος τίθεται στον ριζικό κόμβο \emph{E1}.
+
+    \item \emph{Παρουσίαση κόμβου:} Η εφαρμογή παρουσιάζει τον τρέχοντα κόμβο ως ερώτηση πολλαπλής επιλογής. Κάθε ερώτηση αντιστοιχεί σε ένα συγκεκριμένο νομικό κριτήριο του ΓΚΠΔ. Οι επιλογές μπορεί να είναι δυαδικές (Ναι/Όχι) ή τριαδικές (Ναι/Όχι/Μερικώς), ανάλογα με τον κόμβο. Ο χρήστης μπορεί ανά πάσα στιγμή να επιστρέψει σε προηγούμενο κόμβο μέσω του κουμπιού πλοήγησης.
+
+    \item \emph{Αποθήκευση απάντησης:} Η επιλογή του χρήστη καταχωρείται στο λεξικό \emph{st.session\_state.node\_answers[node\_id]} και καταγράφεται ως \emph{AuditEntry} στο ιστορικό ελέγχου (node\_id, ερώτηση, απάντηση).
+
+    \item \emph{Έλεγχος πρώιμου τερματισμού:} Αμέσως μετά κάθε αποθήκευση, καλείται η \emph{evaluate\_deterministic()}: αν οι έως τώρα απαντήσεις επαρκούν για ντετερμινιστικό αποτέλεσμα (ο κόμβος είναι φυλλικός ή η διαδρομή ήδη κλείνει), η εκτέλεση μεταβαίνει απευθείας στο Βήμα~6. Αν όχι, επιστρέφεται \emph{None} και η ροή συνεχίζει στο Βήμα~5.
+
+    \item \emph{Πλοήγηση στον επόμενο κόμβο:} Η μηχανή επιλύει τον επόμενο κόμβο: η μετάβαση μπορεί να είναι άμεση (πεδίο \emph{next} στο YAML) ή υπό συνθήκη (πεδίο \emph{conditions}, που αξιολογεί απαντήσεις προηγούμενων κόμβων). Ο νέος κόμβος ωθείται στο \emph{st.session\_state.path} και η εκτέλεση επιστρέφει στο Βήμα~2.
+
+    \item \emph{Παρουσίαση αποτελέσματος:} Μόλις τερματίσει το δέντρο, η εφαρμογή αποδίδει το \emph{ComplianceResult}: χρωματικά κωδικοποιημένο banner (\emph{ALLOWED} / \emph{NOT\_ALLOWED} / \emph{ALLOWED\_WITH\_SAFEGUARDS}), νομικές επεξηγήσεις RAG με βαθμό εμπιστοσύνης (confidence \%), πίνακα ιστορικού διάσχισης (audit trail) και μοναδικό αναγνωριστικό αναφοράς (\emph{report\_id}).
+\end{enumerate}
+
+Ο Πίνακας~\ref{tab:components_overview} παρέχει συνοπτική επισκόπηση των επιμέρους στοιχείων του συστήματος και των αντίστοιχων ρόλων τους.
+
+\begin{table}[H]
+\centering
+\caption{Επισκόπηση στοιχείων του υβριδικού συστήματος}
+\label{tab:components_overview}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llp{6.5cm}@{}}
+\toprule
+\emph{Επίπεδο} & \emph{Στοιχείο} & \emph{Ρόλος} \\
+\midrule
+Παρουσίαση   & Streamlit App          & Παρουσίαση κόμβων ως ερωτήσεων πολλαπλής επιλογής, αποθήκευση απαντήσεων, έλεγχος πρώιμου τερματισμού μετά από κάθε βήμα, παρουσίαση αναφοράς \\
+\midrule
+Symbolic     & Decision Tree Engine   & Ντετερμινιστική νομική κρίση (E1--E28), audit logging \\
+Symbolic     & YAML Rule Graph        & Αποθήκευση κόμβων, ερωτήσεων και ενεργοποιητών RAG \\
+\midrule
+Neural       & RAG Orchestrator       & Δόμηση ερωτήματος, κλήση ChromaDB, σύνθεση prompt \\
+Neural       & ChromaDB               & Αποθήκευση και ανάκτηση διανυσμάτων νομικών τμημάτων \\
+Neural       & GPT-4o                 & Παραγωγή νομικής επεξήγησης βάσει ανακτηθέντων chunks \\
+\midrule
+Knowledge    & GDPR, Ν.~4624/2019, EDPB & Πρωτογενές νομικό υλικό (pre-processed, indexed) \\
+\bottomrule
+\end{tabular}%
+}% end resizebox
+\end{table}
